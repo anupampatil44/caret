@@ -36,14 +36,14 @@ def ui_path() -> Path:
 
 class DesktopApi:
     def __init__(self) -> None:
-        self.window = None
-        self.session = ChatSession()
-        self.cancel = threading.Event()
-        self.busy = False
-        self.windows: list = []
+        self._window = None
+        self._session = ChatSession()
+        self._cancel = threading.Event()
+        self._busy = False
+        self._open_windows: list = []
 
-    def bind(self, window) -> None:
-        self.window = window
+    def _bind(self, window) -> None:
+        self._window = window
 
     def boot(self) -> dict:
         prefs = load_preferences()
@@ -91,23 +91,23 @@ class DesktopApi:
         text = (text or "").strip()
         if not text:
             return "empty"
-        if self.busy:
+        if self._busy:
             return "busy"
-        self.busy = True
-        self.cancel = threading.Event()
+        self._busy = True
+        self._cancel = threading.Event()
         threading.Thread(target=self._run, args=(text, bool(act)), daemon=True).start()
         return "ok"
 
     def speak(self) -> str:
-        if self.busy:
+        if self._busy:
             return "busy"
-        self.busy = True
-        self.cancel = threading.Event()
+        self._busy = True
+        self._cancel = threading.Event()
         threading.Thread(target=self._listen, daemon=True).start()
         return "ok"
 
     def stop(self) -> str:
-        self.cancel.set()
+        self._cancel.set()
         self._after({"type": "status", "text": "Stopping"})
         return "ok"
 
@@ -115,14 +115,14 @@ class DesktopApi:
         self._wait_until_the_click_has_returned()
         self._push({"type": "listen_start"})
         try:
-            heard = listen_once(cancel=self.cancel)
+            heard = listen_once(cancel=self._cancel)
         except Exception as exc:
             self._push({"type": "listen_stop"})
             self._push({"type": "error", "text": str(exc)})
-            self.busy = False
+            self._busy = False
             return
         self._push({"type": "listen_stop"})
-        self.busy = False
+        self._busy = False
         self.send(heard, load_preferences().act)
 
     def _run(self, text: str, act: bool) -> None:
@@ -130,7 +130,7 @@ class DesktopApi:
         try:
             self.set_act(act)
             self._refresh()
-            match = choose_window(text, self.windows, skip_pid=os.getpid())
+            match = choose_window(text, self._open_windows, skip_pid=os.getpid())
             target = None
             if match is not None:
                 target = Target(pid=match.pid, title=match.title, process=match.process)
@@ -162,29 +162,29 @@ class DesktopApi:
                     "action": "action",
                     "error": "error",
                     "status": "status",
-                    "done": "status",
+                    "done": "done",
                 }.get(event.kind, "meta")
                 self._push({"type": kind, "text": event.text})
 
-            self.session.send(
+            self._session.send(
                 text,
                 desktop,
                 provider,
                 execute=act,
                 on_event=on_event,
                 others_provider=others,
-                cancel=self.cancel,
+                cancel=self._cancel,
             )
         except Exception as exc:
             self._push({"type": "error", "text": str(exc)})
         finally:
-            self.busy = False
+            self._busy = False
 
     def _refresh(self) -> None:
         try:
-            self.windows = [info for info in list_windows() if info.pid != os.getpid()]
+            self._open_windows = [info for info in list_windows() if info.pid != os.getpid()]
         except Exception:
-            self.windows = []
+            self._open_windows = []
 
     def _wait_until_the_click_has_returned(self) -> None:
         # WebView2 deadlocks if Python evaluates script before the button call returns.
@@ -198,11 +198,11 @@ class DesktopApi:
         self._push(payload)
 
     def _push(self, payload: dict) -> None:
-        if self.window is None:
+        if self._window is None:
             return
         raw = json.dumps(payload)
         try:
-            self.window.evaluate_js(f"window.caret && window.caret.receive({raw})")
+            self._window.evaluate_js(f"window.caret && window.caret.receive({raw})")
         except Exception:
             return
 
@@ -253,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
         background_color="#1F1E1D",
         on_top=load_preferences().on_top,
     )
-    api.bind(window)
+    api._bind(window)
     webview.start()
     return 0
 

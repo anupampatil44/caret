@@ -27,7 +27,7 @@ Say the app in the message. You do not pick a window first.
 - `Open Notepad and type a grocery list`
 - `In the Caret Target window, replace the name with Ada`
 
-**Do it** performs clicks and typing. Turn it off to only talk and ring controls. **Mic** listens in this window and puts the words in the message box. **Stop**, or Escape twice, cancels the next step.
+Send does the change. Settings has **Change this computer**; turn that off to only describe the steps. **Mic** listens in this window and puts the words in the message box. **Stop** ends the current step.
 
 `python -m harness.sample_window` opens a practice window titled `Caret Target`.
 

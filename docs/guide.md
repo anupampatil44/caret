@@ -23,7 +23,7 @@ Older installs that stored `gemini-3.5-flash-lite` are moved to `gemini-3.8-flas
 2. If the sentence names an app, that window is used. `calc` means Calculator. `notes` means Notepad.
 3. If that app is not open, Caret searches the Windows Start menu, App Paths, and installed programs, then opens the match. Shells such as PowerShell and Command Prompt are refused.
 4. The model sees a numbered list of controls for one window and returns one action.
-5. Caret rings that control, then clicks or types when **Do it** is on.
+5. Caret rings that control, then clicks or types. Turn off **Change this computer** in Settings to only describe the steps.
 6. A failed step is sent back once so the model can pick a different control.
 7. The loop stops on done, on a second failure, on Stop, or after 8 steps.
 

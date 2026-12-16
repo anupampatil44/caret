@@ -75,23 +75,46 @@
     #listen.show { display: flex; }
     #listen strong { color: rgb(var(--primary-500)); }
     .composer {
-      flex: 0 0 auto; display: grid; grid-template-columns: 1fr auto auto auto;
-      gap: 8px; padding: 12px 18px 8px; align-items: end;
-      border-top: 2px solid rgb(var(--primary-500));
+      flex: 0 0 auto; padding: 8px 16px 4px;
+      background: rgb(var(--ink-950));
+    }
+    .bar {
+      display: flex; align-items: flex-end; gap: 8px;
+      padding: 6px 6px 6px 14px; border-radius: 18px;
       background: rgb(var(--ink-900));
+      border: 1px solid rgb(var(--ink-700));
     }
+    .bar:focus-within { border-color: rgb(var(--primary-500)); }
     textarea {
-      grid-column: 1 / -1; width: 100%; resize: none; min-height: 64px; max-height: 120px;
-      border-radius: 12px; border: 1px solid rgb(var(--primary-500));
-      background: rgb(var(--ink-950)); color: rgb(var(--ink-50));
-      padding: 12px; font: inherit;
+      flex: 1; width: 100%; resize: none; min-height: 40px; max-height: 120px;
+      border: 0; border-radius: 0; background: transparent; color: rgb(var(--ink-50));
+      padding: 8px 0; font: inherit;
     }
-    textarea:focus { outline: none; box-shadow: 0 0 0 2px rgb(var(--primary-500) / 0.35); }
-    .toggle { grid-column: 1; font-size: 13px; color: rgb(var(--ink-300)); display: flex; gap: 8px; align-items: center; white-space: nowrap; }
-    button.primary { background: rgb(var(--primary-600)); color: white; padding: 8px 14px; }
+    textarea:focus { outline: none; box-shadow: none; }
+    button.icon, button.send, button.stop {
+      border: 0; font: inherit; cursor: pointer;
+    }
+    button.icon {
+      width: 36px; height: 36px; border-radius: 999px; flex: 0 0 auto;
+      background: transparent; color: rgb(var(--ink-100));
+    }
+    button.icon:hover { background: rgb(var(--ink-800)); }
+    button.send {
+      height: 36px; padding: 0 16px; border-radius: 999px; flex: 0 0 auto;
+      background: rgb(var(--primary-600)); color: white; font-weight: 650;
+    }
+    button.send:hover { background: rgb(var(--primary-500)); }
+    button.stop {
+      display: none; margin: 8px 4px 0; padding: 0; background: transparent;
+      color: rgb(var(--danger)); font-size: 13px;
+    }
+    button.stop.show { display: inline; }
+    button.primary { background: rgb(var(--primary-600)); color: white; padding: 8px 14px; border: 0; border-radius: 8px; font: inherit; cursor: pointer; }
     button.primary:hover { background: rgb(var(--primary-500)); }
-    button.quiet { background: rgb(var(--ink-800)); color: rgb(var(--ink-50)); padding: 8px 12px; }
+    button.quiet { background: rgb(var(--ink-800)); color: rgb(var(--ink-50)); padding: 8px 12px; border: 0; border-radius: 8px; font: inherit; cursor: pointer; }
     button:disabled { opacity: 0.45; cursor: default; }
+    .choice { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; font-size: 13px; }
+    .choice span { display: block; color: rgb(var(--ink-300)); margin-top: 2px; }
     #status { padding: 0 18px 14px; color: rgb(var(--ink-500)); font-size: 12px; min-height: 16px; }
     dialog {
       width: min(420px, calc(100% - 32px)); border: 1px solid rgb(var(--ink-700));
@@ -119,11 +142,12 @@
     <main id="log"></main>
     <div id="listen"><strong id="clock">Listening</strong><span>Speak, then pause. Stop cancels.</span></div>
     <form class="composer" id="composer">
-      <textarea id="input" rows="2" placeholder="Name the app and the change"></textarea>
-      <label class="toggle"><input id="act" type="checkbox" checked /> Do it</label>
-      <button class="quiet" id="mic" type="button">Mic</button>
-      <button class="primary" id="send" type="submit">Send</button>
-      <button class="quiet" id="stop" type="button">Stop</button>
+      <div class="bar">
+        <textarea id="input" rows="1" placeholder="What should Caret do?"></textarea>
+        <button class="icon" id="mic" type="button" aria-label="Microphone">Mic</button>
+        <button class="send" id="send" type="submit">Send</button>
+      </div>
+      <button class="stop" id="stop" type="button">Stop</button>
     </form>
     <div id="status">Ready</div>
   </div>
@@ -138,6 +162,10 @@
     <input id="key" type="password" placeholder="Leave blank to keep the saved key" autocomplete="off" />
     <label class="field" for="base">Server URL</label>
     <input id="base" placeholder="Only for an OpenAI-compatible server" />
+    <label class="choice">
+      <input id="act" type="checkbox" checked />
+      <span><strong>Change this computer</strong><br />Off means Caret only describes what it would do.</span>
+    </label>
     <div id="setupNote"></div>
     <div class="dialog-actions">
       <button class="quiet" id="check" type="button">Check</button>
@@ -166,13 +194,26 @@
     }
 
     function setStatus(text) { status.textContent = text || ""; }
+    function setWorking(on) { document.getElementById("stop").classList.toggle("show", !!on); }
+
+    async function waitForBridge() {
+      const start = performance.now();
+      while (performance.now() - start < 4000) {
+        const bridge = window.pywebview && window.pywebview.api;
+        if (bridge && typeof bridge.send === "function" && typeof bridge.boot === "function") return bridge;
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+      return null;
+    }
 
     window.caret = {
       receive(event) {
         if (event.type === "say") add("caret", event.text);
         else if (event.type === "user") add("user", event.text);
-        else if (event.type === "meta" || event.type === "action" || event.type === "error") add("meta", event.text);
+        else if (event.type === "meta" || event.type === "action") add("meta", event.text);
+        else if (event.type === "error") { add("meta", event.text); setWorking(false); }
         else if (event.type === "status") setStatus(event.text);
+        else if (event.type === "done") { setStatus(event.text); setWorking(false); }
         else if (event.type === "listen_start") startClock();
         else if (event.type === "listen_stop") stopClock();
         else if (event.type === "ready") applyBoot(event);
@@ -221,12 +262,13 @@
       event.preventDefault();
       const text = input.value.trim();
       if (!text) return;
-      const bridge = window.pywebview && window.pywebview.api;
-      if (!bridge || !bridge.send) {
-        add("error", "The window is not connected yet. Wait a second and send again.");
+      const bridge = await waitForBridge();
+      if (!bridge) {
+        add("error", "Caret did not finish opening. Close this window and open it again.");
         return;
       }
       setStatus("Sending");
+      setWorking(true);
       try {
         const result = await bridge.send(text, document.getElementById("act").checked);
         if (result === "busy") {
@@ -236,27 +278,30 @@
         input.value = "";
         add("user", text);
       } catch (err) {
+        setWorking(false);
         add("error", err && err.message ? err.message : String(err));
         setStatus("Could not send");
       }
     });
     document.getElementById("mic").addEventListener("click", async () => {
-      const bridge = window.pywebview && window.pywebview.api;
-      if (!bridge || !bridge.speak) {
-        add("error", "The window is not connected yet.");
+      const bridge = await waitForBridge();
+      if (!bridge) {
+        add("error", "Caret did not finish opening. Close this window and open it again.");
         return;
       }
       setStatus("Starting the microphone");
+      setWorking(true);
       try {
         const result = await bridge.speak();
         if (result === "busy") setStatus("Still working on the previous request");
       } catch (err) {
+        setWorking(false);
         add("error", err && err.message ? err.message : String(err));
       }
     });
     document.getElementById("stop").addEventListener("click", async () => {
-      const bridge = window.pywebview && window.pywebview.api;
-      if (!bridge || !bridge.stop) return;
+      const bridge = await waitForBridge();
+      if (!bridge) return;
       setStatus("Stopping");
       try { await bridge.stop(); } catch (err) { add("error", err && err.message ? err.message : String(err)); }
     });
@@ -300,8 +345,8 @@
     });
     window.addEventListener("pywebviewready", async () => {
       applyBoot(await (await api()).boot());
-      add("caret", "Say the app and the change. Caret finds the window, rings the control, and does it.");
-      add("meta", "Mic stays in this window. Stop cancels the next step.");
+      add("caret", "Say the app and the change. Caret finds it, even if it is closed, then does it.");
+      add("meta", "The microphone stays in this window. Stop ends the current step.");
     });
   </script>
 </body>
