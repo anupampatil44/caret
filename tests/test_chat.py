@@ -255,6 +255,28 @@ def test_session_desktop_exposes_its_target():
     assert desktop.target.pid is None
 
 
+def test_parakeet_model_is_outside_the_repo():
+    from harness.parakeet import model_dir
+
+    path = model_dir()
+    assert "Caret" in path.parts
+    assert "models" in path.parts
+    assert "computer_use_model_playground" not in path.parts
+
+
+def test_pcm_becomes_a_wav():
+    import wave
+    from io import BytesIO
+
+    from harness.voice import pcm_to_wav
+
+    wav = pcm_to_wav(b"\x00\x00" * 160)
+    with wave.open(BytesIO(wav), "rb") as handle:
+        assert handle.getnchannels() == 1
+        assert handle.getframerate() == 16000
+        assert handle.getnframes() == 160
+
+
 def test_voice_does_not_open_powershell():
     from pathlib import Path
 

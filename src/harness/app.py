@@ -25,7 +25,7 @@ from harness.settings import (
     save_preferences,
     write_stored_key,
 )
-from harness.voice import listen_once
+from harness.voice import dictate
 
 
 def ui_path() -> Path:
@@ -41,6 +41,7 @@ class DesktopApi:
         self._cancel = threading.Event()
         self._busy = False
         self._open_windows: list = []
+        self._chosen: Target | None = None
 
     def _bind(self, window) -> None:
         self._window = window
@@ -98,6 +99,26 @@ class DesktopApi:
         threading.Thread(target=self._run, args=(text, bool(act)), daemon=True).start()
         return "ok"
 
+    def targets(self) -> list[dict]:
+        self._refresh()
+        return [
+            {"pid": info.pid, "title": info.title, "process": info.process}
+            for info in self._open_windows
+        ]
+
+    def use_window(self, pid: int) -> str:
+        pid = int(pid or 0)
+        if pid == 0:
+            self._chosen = None
+            return ""
+        self._refresh()
+        for info in self._open_windows:
+            if info.pid == pid:
+                self._chosen = Target(pid=info.pid, title=info.title, process=info.process)
+                return info.title
+        self._chosen = None
+        return ""
+
     def speak(self) -> str:
         if self._busy:
             return "busy"
@@ -114,27 +135,43 @@ class DesktopApi:
     def _listen(self) -> None:
         self._wait_until_the_click_has_returned()
         self._push({"type": "listen_start"})
+        last_level = 0.0
+
+        def on_update(kind: str, value) -> None:
+            nonlocal last_level
+            if kind == "level":
+                if abs(float(value) - last_level) < 0.03:
+                    return
+                last_level = float(value)
+            self._push({"type": kind, "text": value if isinstance(value, str) else "", "value": value})
+
         try:
-            heard = listen_once(cancel=self._cancel)
+            heard = dictate(cancel=self._cancel, on_update=on_update)
         except Exception as exc:
             self._push({"type": "listen_stop"})
             self._push({"type": "error", "text": str(exc)})
             self._busy = False
             return
+        self._push({"type": "transcript", "text": heard})
         self._push({"type": "listen_stop"})
         self._busy = False
-        self.send(heard, load_preferences().act)
 
     def _run(self, text: str, act: bool) -> None:
         self._wait_until_the_click_has_returned()
         try:
             self.set_act(act)
             self._refresh()
-            match = choose_window(text, self._open_windows, skip_pid=os.getpid())
+            match = None if self._chosen and self._chosen.pid else choose_window(text, self._open_windows, skip_pid=os.getpid())
             target = None
-            if match is not None:
+            if self._chosen and self._chosen.pid:
+                target = self._chosen
+                self._push({"type": "context", "pid": target.pid, "title": target.title or ""})
+                self._push({"type": "think", "text": f"Using {target.title}"})
+            elif match is not None:
                 target = Target(pid=match.pid, title=match.title, process=match.process)
-                self._push({"type": "meta", "text": f"Working in {match.title}"})
+                self._chosen = target
+                self._push({"type": "context", "pid": target.pid, "title": target.title or ""})
+                self._push({"type": "think", "text": f"Using {match.title}"})
             else:
                 installed = app_from_request(text)
                 if installed is not None and act:
@@ -144,7 +181,9 @@ class DesktopApi:
                         self._push({"type": "error", "text": str(exc)})
                     else:
                         target = Target(pid=info.pid, title=info.title, process=info.process)
-                        self._push({"type": "meta", "text": f"Opened {installed.name}"})
+                        self._chosen = target
+                        self._push({"type": "context", "pid": info.pid, "title": info.title})
+                        self._push({"type": "think", "text": f"Opened {installed.name}"})
                 elif installed is not None:
                     self._push({"type": "meta", "text": f"Would open {installed.name}"})
             settings = runtime_settings()
@@ -157,13 +196,10 @@ class DesktopApi:
                 return other_window_lines(desktop.target.pid or None)
 
             def on_event(event: ChatEvent) -> None:
-                kind = {
-                    "say": "say",
-                    "action": "action",
-                    "error": "error",
-                    "status": "status",
-                    "done": "done",
-                }.get(event.kind, "meta")
+                if event.kind == "status":
+                    self._push({"type": "think", "text": event.text})
+                    return
+                kind = {"say": "say", "action": "action", "error": "error", "done": "done"}.get(event.kind, "meta")
                 self._push({"type": kind, "text": event.text})
 
             self._session.send(

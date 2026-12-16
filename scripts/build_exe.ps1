@@ -11,6 +11,7 @@ if (-not (Test-Path $python)) {
     --hidden-import openai `
     --hidden-import anthropic `
     --hidden-import webview `
+    --hidden-import sherpa_onnx `
     --hidden-import clr_loader `
     --add-data "src/harness/web;harness/web" `
     src/harness/app.py

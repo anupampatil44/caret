@@ -34,9 +34,11 @@
       width: 100vw; height: 100vh; max-width: 100vw;
       display: flex; flex-direction: column; overflow: hidden; min-width: 0;
     }
-    header {
-      display: flex; align-items: center; gap: 10px;
-      padding: 16px 18px 10px;
+    header { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 8px; }
+    .top { display: flex; align-items: center; gap: 10px; }
+    .context select {
+      width: 100%; border-radius: 10px; border: 1px solid rgb(var(--ink-700));
+      background: rgb(var(--ink-900)); color: inherit; padding: 8px 10px; font: inherit;
     }
     .brand { font-size: 18px; font-weight: 650; letter-spacing: -0.03em; }
     .chip {
@@ -66,14 +68,21 @@
     }
     .msg.caret { align-self: flex-start; }
     .msg.meta { align-self: flex-start; color: rgb(var(--ink-500)); font-size: 12px; }
+    .msg.thinking { align-self: flex-start; color: rgb(var(--ink-300)); }
+    .msg.thinking::before {
+      content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px;
+      border-radius: 99px; background: rgb(var(--primary-500));
+    }
     #listen {
-      display: none; margin: 0 18px 8px; padding: 10px 12px;
-      border-radius: 12px; background: rgb(var(--ink-900));
-      border: 1px solid rgb(var(--ink-700));
+      display: none; margin: 0 16px 8px; padding: 10px 12px;
+      border-radius: 12px; background: rgb(90 28 28);
+      border: 1px solid rgb(200 70 70);
       align-items: center; gap: 10px;
     }
     #listen.show { display: flex; }
-    #listen strong { color: rgb(var(--primary-500)); }
+    #listen strong { color: white; }
+    .meter { width: 72px; height: 8px; border-radius: 99px; background: rgb(60 20 20); overflow: hidden; flex: 0 0 auto; }
+    .meter span { display: block; height: 100%; width: 0; background: #ffb4b4; }
     .composer {
       flex: 0 0 auto; padding: 8px 16px 4px;
       background: rgb(var(--ink-950));
@@ -99,23 +108,25 @@
       background: transparent; color: rgb(var(--ink-100));
     }
     button.icon:hover { background: rgb(var(--ink-800)); }
-    button.send {
-      height: 36px; padding: 0 16px; border-radius: 999px; flex: 0 0 auto;
+    button.go {
+      height: 36px; min-width: 72px; padding: 0 16px; border-radius: 999px; flex: 0 0 auto;
       background: rgb(var(--primary-600)); color: white; font-weight: 650;
+      display: grid; place-items: center;
     }
-    button.send:hover { background: rgb(var(--primary-500)); }
-    button.stop {
-      display: none; margin: 8px 4px 0; padding: 0; background: transparent;
-      color: rgb(var(--danger)); font-size: 13px;
-    }
-    button.stop.show { display: inline; }
+    button.go:hover { background: rgb(var(--primary-500)); }
+    button.go .mark { display: none; width: 12px; height: 12px; background: rgb(var(--ink-950)); border-radius: 2px; }
+    button.go.square { width: 36px; min-width: 36px; padding: 0; background: rgb(var(--ink-50)); }
+    button.go.square .word { display: none; }
+    button.go.square .mark { display: block; }
+    .bar.live { border-color: #e15b5b; box-shadow: 0 0 0 3px rgb(225 91 91 / 0.28); }
+    button.icon.live { background: #c83c3c; color: white; }
     button.primary { background: rgb(var(--primary-600)); color: white; padding: 8px 14px; border: 0; border-radius: 8px; font: inherit; cursor: pointer; }
     button.primary:hover { background: rgb(var(--primary-500)); }
     button.quiet { background: rgb(var(--ink-800)); color: rgb(var(--ink-50)); padding: 8px 12px; border: 0; border-radius: 8px; font: inherit; cursor: pointer; }
     button:disabled { opacity: 0.45; cursor: default; }
     .choice { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; font-size: 13px; }
     .choice span { display: block; color: rgb(var(--ink-300)); margin-top: 2px; }
-    #status { padding: 0 18px 14px; color: rgb(var(--ink-500)); font-size: 12px; min-height: 16px; }
+    #status { display: none; }
     dialog {
       width: min(420px, calc(100% - 32px)); border: 1px solid rgb(var(--ink-700));
       border-radius: 16px; background: rgb(var(--ink-900)); color: inherit; padding: 18px;
@@ -135,21 +146,25 @@
 <body>
   <div id="app">
     <header>
-      <div class="brand">Caret</div>
-      <div class="chip" id="model">gemini-3.8-flash</div>
-      <button class="ghost" id="openSettings" type="button">Settings</button>
+      <div class="top">
+        <div class="brand">Caret</div>
+        <div class="chip" id="model">gemini-3.8-flash</div>
+        <button class="ghost" id="openSettings" type="button">Settings</button>
+      </div>
+      <select id="context" aria-label="Window Caret is using">
+        <option value="0">Caret picks the window</option>
+      </select>
     </header>
     <main id="log"></main>
-    <div id="listen"><strong id="clock">Listening</strong><span>Speak, then pause. Stop cancels.</span></div>
+    <div id="listen"><span class="meter"><span id="level"></span></span><strong id="clock">Listening</strong><span id="heard">Click the square when you finish.</span></div>
     <form class="composer" id="composer">
-      <div class="bar">
+      <div class="bar" id="bar">
         <textarea id="input" rows="1" placeholder="What should Caret do?"></textarea>
         <button class="icon" id="mic" type="button" aria-label="Microphone">Mic</button>
-        <button class="send" id="send" type="submit">Send</button>
+        <button class="go" id="go" type="button" aria-label="Send"><span class="word">Send</span><i class="mark"></i></button>
       </div>
-      <button class="stop" id="stop" type="button">Stop</button>
     </form>
-    <div id="status">Ready</div>
+    <div id="status"></div>
   </div>
   <dialog id="settings">
     <h2>Connect a model</h2>
@@ -194,7 +209,27 @@
     }
 
     function setStatus(text) { status.textContent = text || ""; }
-    function setWorking(on) { document.getElementById("stop").classList.toggle("show", !!on); }
+    function setSquare(on) {
+      const go = document.getElementById("go");
+      go.classList.toggle("square", !!on);
+      go.setAttribute("aria-label", on ? "Stop" : "Send");
+    }
+    function think(text) {
+      if (!text) return;
+      let node = document.getElementById("thinking");
+      if (!node) {
+        node = document.createElement("div");
+        node.id = "thinking";
+        node.className = "msg thinking";
+        log.appendChild(node);
+      }
+      node.textContent = text;
+      log.scrollTop = log.scrollHeight;
+    }
+    function clearThink() {
+      const node = document.getElementById("thinking");
+      if (node) node.remove();
+    }
 
     async function waitForBridge() {
       const start = performance.now();
@@ -211,9 +246,20 @@
         if (event.type === "say") add("caret", event.text);
         else if (event.type === "user") add("user", event.text);
         else if (event.type === "meta" || event.type === "action") add("meta", event.text);
-        else if (event.type === "error") { add("meta", event.text); setWorking(false); }
+        else if (event.type === "error") { add("meta", event.text); setSquare(false); stopClock(); }
+        else if (event.type === "think") think(event.text);
         else if (event.type === "status") setStatus(event.text);
-        else if (event.type === "done") { setStatus(event.text); setWorking(false); }
+        else if (event.type === "done") { clearThink(); setSquare(false); }
+        else if (event.type === "context") selectWindow(event.pid, event.title);
+        else if (event.type === "level") setLevel(event.value);
+        else if (event.type === "partial") showPartial(event.text);
+        else if (event.type === "phase") { think(event.text); document.getElementById("heard").textContent = event.text; }
+        else if (event.type === "transcript") {
+          input.value = event.text || "";
+          add("meta", "Heard: " + (event.text || ""));
+          stopClock();
+          setSquare(false);
+        }
         else if (event.type === "listen_start") startClock();
         else if (event.type === "listen_stop") stopClock();
         else if (event.type === "ready") applyBoot(event);
@@ -223,17 +269,67 @@
     function startClock() {
       listen.hidden = false;
       listen.classList.add("show");
+      document.getElementById("bar").classList.add("live");
+      document.getElementById("mic").classList.add("live");
+      document.getElementById("mic").textContent = "On";
+      document.getElementById("heard").textContent = "Click the square when you finish.";
+      setSquare(true);
+      think("Listening");
       listenStarted = performance.now();
       clearInterval(listenTimer);
       listenTimer = setInterval(() => {
         const seconds = Math.floor((performance.now() - listenStarted) / 1000);
-        clock.textContent = "Listening  " + seconds + "s";
+        clock.textContent = "Listening " + seconds + "s";
       }, 200);
     }
     function stopClock() {
       clearInterval(listenTimer);
       listen.classList.remove("show");
-      clock.textContent = "Listening";
+      document.getElementById("bar").classList.remove("live");
+      document.getElementById("mic").classList.remove("live");
+      document.getElementById("mic").textContent = "Mic";
+      setLevel(0);
+    }
+    function setLevel(value) {
+      const amount = Math.max(0, Math.min(1, Number(value) || 0));
+      document.getElementById("level").style.width = Math.round(amount * 100) + "%";
+      if (amount > 0.02) document.getElementById("heard").textContent = "Hearing you";
+    }
+    function showPartial(text) {
+      if (!text) return;
+      input.value = text;
+      document.getElementById("heard").textContent = text;
+    }
+    function selectWindow(pid, title) {
+      const menu = document.getElementById("context");
+      const value = String(pid || 0);
+      let option = Array.from(menu.options).find((item) => item.value === value);
+      if (!option && value !== "0") {
+        option = document.createElement("option");
+        option.value = value;
+        menu.appendChild(option);
+      }
+      if (option) option.textContent = title || option.textContent;
+      menu.value = option ? value : "0";
+    }
+    async function fillWindows() {
+      const bridge = await waitForBridge();
+      if (!bridge || !bridge.targets) return;
+      const current = document.getElementById("context").value;
+      const rows = await bridge.targets();
+      const menu = document.getElementById("context");
+      menu.innerHTML = "";
+      const any = document.createElement("option");
+      any.value = "0";
+      any.textContent = "Caret picks the window";
+      menu.appendChild(any);
+      (rows || []).forEach((row) => {
+        const option = document.createElement("option");
+        option.value = String(row.pid);
+        option.textContent = row.title || row.process;
+        menu.appendChild(option);
+      });
+      if (Array.from(menu.options).some((item) => item.value === current)) menu.value = current;
     }
 
     function applyBoot(state) {
@@ -260,6 +356,10 @@
 
     document.getElementById("composer").addEventListener("submit", async (event) => {
       event.preventDefault();
+      if (document.getElementById("go").classList.contains("square")) {
+        document.getElementById("go").click();
+        return;
+      }
       const text = input.value.trim();
       if (!text) return;
       const bridge = await waitForBridge();
@@ -267,21 +367,31 @@
         add("error", "Caret did not finish opening. Close this window and open it again.");
         return;
       }
-      setStatus("Sending");
-      setWorking(true);
+      clearThink();
+      think("Sending");
+      setSquare(true);
       try {
         const result = await bridge.send(text, document.getElementById("act").checked);
         if (result === "busy") {
-          setStatus("Still working on the previous request");
+          think("Still working on the previous request");
           return;
         }
         input.value = "";
         add("user", text);
       } catch (err) {
-        setWorking(false);
+        setSquare(false);
         add("error", err && err.message ? err.message : String(err));
-        setStatus("Could not send");
       }
+    });
+    document.getElementById("go").addEventListener("click", async () => {
+      if (document.getElementById("go").classList.contains("square")) {
+        const bridge = await waitForBridge();
+        if (!bridge) return;
+        think("Stopping");
+        try { await bridge.stop(); } catch (err) { add("error", err && err.message ? err.message : String(err)); }
+        return;
+      }
+      document.getElementById("composer").requestSubmit();
     });
     document.getElementById("mic").addEventListener("click", async () => {
       const bridge = await waitForBridge();
@@ -289,21 +399,22 @@
         add("error", "Caret did not finish opening. Close this window and open it again.");
         return;
       }
-      setStatus("Starting the microphone");
-      setWorking(true);
+      startClock();
       try {
         const result = await bridge.speak();
-        if (result === "busy") setStatus("Still working on the previous request");
+        if (result === "busy") think("Still working on the previous request");
       } catch (err) {
-        setWorking(false);
+        stopClock();
+        setSquare(false);
         add("error", err && err.message ? err.message : String(err));
       }
     });
-    document.getElementById("stop").addEventListener("click", async () => {
+    document.getElementById("context").addEventListener("pointerdown", () => { fillWindows(); });
+    document.getElementById("context").addEventListener("change", async (event) => {
       const bridge = await waitForBridge();
       if (!bridge) return;
-      setStatus("Stopping");
-      try { await bridge.stop(); } catch (err) { add("error", err && err.message ? err.message : String(err)); }
+      const title = await bridge.use_window(Number(event.target.value));
+      add("meta", title ? "Window: " + title : "Window: Caret will choose.");
     });
     document.getElementById("openSettings").addEventListener("click", () => dialog.showModal());
     document.getElementById("closeSettings").addEventListener("click", () => dialog.close());
@@ -345,8 +456,8 @@
     });
     window.addEventListener("pywebviewready", async () => {
       applyBoot(await (await api()).boot());
-      add("caret", "Say the app and the change. Caret finds it, even if it is closed, then does it.");
-      add("meta", "The microphone stays in this window. Stop ends the current step.");
+      add("caret", "Say the app and the change. The menu above chooses the window, or leave it on Caret picks.");
+      fillWindows();
     });
   </script>
 </body>

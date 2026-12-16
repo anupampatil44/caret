@@ -19,19 +19,19 @@ Older installs that stored `gemini-3.5-flash-lite` are moved to `gemini-3.8-flas
 
 ## How a request is handled
 
-1. Caret reads the open windows, skipping its own window.
-2. If the sentence names an app, that window is used. `calc` means Calculator. `notes` means Notepad.
+1. The menu under the name lists open windows. Leave it on **Caret picks the window**, or choose one. Choosing again, or the first item, clears the choice.
+2. If Caret is picking and the sentence names an app, that window is used. `calc` means Calculator. `notes` means Notepad.
 3. If that app is not open, Caret searches the Windows Start menu, App Paths, and installed programs, then opens the match. Shells such as PowerShell and Command Prompt are refused.
 4. The model sees a numbered list of controls for one window and returns one action.
 5. Caret rings that control, then clicks or types. Turn off **Change this computer** in Settings to only describe the steps.
 6. A failed step is sent back once so the model can pick a different control.
 7. The loop stops on done, on a second failure, on Stop, or after 8 steps.
 
-You do not choose "the app in front." The sentence is the instruction.
+Each step shows up in the chat while Caret works. The square in the message bar stops it.
 
 ## Microphone
 
-**Mic** follows the same idea as [FluidVoice](https://github.com/altic-dev/FluidVoice): the recording state is a bar in the app, with a timer, and cancel stays on that bar. Caret does not open FluidVoice or a console. It reads the default microphone in this process, then puts the words in the message box and sends them.
+**Mic** follows the same idea as [FluidVoice](https://github.com/altic-dev/FluidVoice): a listening bar in this window, with a timer and a meter, and the square button ends the recording. Caret does not open FluidVoice. It records the microphone here and transcribes with Parakeet TDT 0.6B, the open model FluidVoice uses. The first use downloads the weights into `%LOCALAPPDATA%\Caret\models`. The words land in the message box.
 
 ## What is sent to the model
 

@@ -21,13 +21,13 @@ An existing `.env` in this folder is still read. See `.env.example`.
 
 ## Use it
 
-Say the app in the message. You do not pick a window first.
+Say the app in the message, or pick one from the menu under the name. **Caret picks the window** clears that choice.
 
 - `In Calculator, what is 600 divided by 4?`
 - `Open Notepad and type a grocery list`
 - `In the Caret Target window, replace the name with Ada`
 
-Send does the change. Settings has **Change this computer**; turn that off to only describe the steps. **Mic** listens in this window and puts the words in the message box. **Stop** ends the current step.
+Send does the change. While Caret is working or listening, that button becomes a square and stops. **Mic** records in this window, shows whether it hears you, and Parakeet, the open speech model, writes the words into the box. The weights download once into your Windows profile. Settings has **Change this computer**; turn that off to only describe the steps.
 
 `python -m harness.sample_window` opens a practice window titled `Caret Target`.
 
