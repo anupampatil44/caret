@@ -1,8 +1,35 @@
-# Windows computer-use harness
+# CU
 
-A small diagnostic loop for Windows. It reads one window's accessibility tree, asks a chat model what to do, and can perform that action. The model picks a control by number. It does not guess pixels, and it does not need a local GPU.
+A Windows chat app that drives another app. You type or dictate, it reads that window's controls, rings the one it is about to use, and then clicks or types. Stop, or press Escape twice, and it halts before the next step.
 
-The model runs through an API key. Gemini is the default. OpenAI, Anthropic, and any OpenAI-compatible endpoint use the same loop.
+The model is whichever API key you put in `.env`. Gemini is the default. It picks a control by number from the accessibility tree. It does not see a live video of the desktop, and it does not need a local GPU.
+
+## Chat app
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -e .
+copy .env.example .env
+cu-chat
+```
+
+Or, after the install above, `python -m harness.app`.
+
+The window stays on top. Leave **Do it** on to act, or turn it off to only talk and ring controls. **App in front** follows the last app that was not CU itself, so the chat does not type into its own box. You can also pin a window from the list.
+
+**Speak** uses Windows dictation and then sends that sentence. A microphone has to be available.
+
+`python -m harness.sample_window` opens a practice window named `CU Harness Target`.
+
+To build `dist\CU\CU.exe`:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install pyinstaller
+.\scripts\build_exe.ps1
+```
+
+Put `.env` in the same folder as `CU.exe`. The package does not contain the key.
 
 ## Setup
 

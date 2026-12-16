@@ -36,6 +36,67 @@ Do not propose typing a password.
 """
 
 
+CHAT_SYSTEM = """You are CU, a chat assistant that can operate one Windows window.
+You do not see pixels. The user reads the say field. Reply with one JSON object and no other text:
+{"say":"one or two short sentences","action":{"action":"done","message":"finished"}}
+
+The action object is one of:
+{"action":"click","id":N}
+{"action":"type","id":N,"text":"..."}
+{"action":"set_value","id":N,"text":"..."}
+{"action":"press","keys":"ctrl+enter"}
+{"action":"scroll","id":N,"direction":"down","amount":3}
+{"action":"focus_window","title":"part of a window title","process":"App.exe"}
+{"action":"highlight","id":N}
+{"action":"done","message":"what finished"}
+{"action":"fail","message":"why not"}
+
+Rules:
+- say is what the person reads in the chat. Keep it concrete.
+- Use only ids from the current table. Do not invent ids.
+- If they ask you to change something, say what you are doing and take one action. You will be called again with the result.
+- set_value replaces an Edit, Document, or ComboBox. type sends keystrokes to those roles.
+- If they ask where something is or how to do it, explain in say and highlight that control.
+- When the request is finished, say the result and use done.
+- If another listed window is the right app, focus_window. Otherwise fail.
+- Never use the Windows key. Never type a password.
+"""
+
+
+def chat_prompt(
+    request: str,
+    observation: Observation,
+    history: list[str],
+    others: list[str] | None = None,
+    conversation: list[str] | None = None,
+) -> str:
+    parts = []
+    if conversation:
+        parts.append("Conversation so far:")
+        parts.extend(conversation)
+        parts.append("")
+    parts.extend(
+        [
+            f"Request: {request.strip() or '(none)'}",
+            "",
+            format_observation(observation),
+            "",
+        ]
+    )
+    if others:
+        parts.append("Other windows, title only:")
+        parts.extend(f"- {item}" for item in others)
+        parts.append("")
+    parts.append("Steps already taken:")
+    if history:
+        parts.extend(f"- {item}" for item in history)
+    else:
+        parts.append("(none)")
+    parts.append("")
+    parts.append("Reply with say and one action.")
+    return "\n".join(parts)
+
+
 def clip(text: str, limit: int = 80) -> str:
     clean = " ".join((text or "").replace("|", "/").split())
     if len(clean) <= limit:

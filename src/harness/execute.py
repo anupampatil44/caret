@@ -39,6 +39,8 @@ def perform(action: Action, observation: Observation) -> str:
     if element is None or element.control is None:
         raise ActionError(f"#{action.id} is not live")
     _ensure_current(element)
+    if action.name == "highlight":
+        return "highlighted"
     if action.name == "click":
         return click_control(element.control)
     if action.name == "type":

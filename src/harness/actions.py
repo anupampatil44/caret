@@ -14,11 +14,12 @@ ACTIONS = {
     "press",
     "scroll",
     "focus_window",
+    "highlight",
     "done",
     "fail",
     "noop",
 }
-NEEDS_ID = {"click", "type", "set_value", "scroll"}
+NEEDS_ID = {"click", "type", "set_value", "scroll", "highlight"}
 TYPABLE = {"Edit", "Document", "ComboBox", "Spinner"}
 TEXT_MAX = 400
 
@@ -63,8 +64,8 @@ class Action:
     message: str | None = None
 
     def line(self) -> str:
-        if self.name == "click":
-            return f"click #{self.id}"
+        if self.name in {"click", "highlight"}:
+            return f"{self.name} #{self.id}"
         if self.name in {"type", "set_value"}:
             return f"{self.name} #{self.id} text={self.text!r}"
         if self.name == "press":

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -32,8 +33,16 @@ def load_dotenv_files() -> None:
         from dotenv import load_dotenv
     except ImportError:
         return
-    load_dotenv(repo_root() / ".env", override=False)
-    load_dotenv(Path.cwd() / ".env", override=False)
+    candidates = [Path.cwd() / ".env"]
+    if getattr(sys, "frozen", False):
+        candidates.insert(0, Path(sys.executable).resolve().parent / ".env")
+    try:
+        candidates.append(repo_root() / ".env")
+    except Exception:
+        pass
+    for path in candidates:
+        if path.is_file():
+            load_dotenv(path, override=False)
 
 
 def load_settings(provider: str | None = None, model: str | None = None) -> Settings:
