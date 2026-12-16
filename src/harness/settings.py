@@ -1,20 +1,23 @@
-"""App settings live in %APPDATA%\\CU, the same split FluidVoice uses: preferences in one file, the API key in another."""
+"""Settings live in %APPDATA%\\Caret. The API key is a separate file from preferences."""
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from harness.config import DEFAULT_MODELS, PROVIDERS, Settings, env_api_key, load_dotenv_files
+from harness.config import DEFAULT_MODELS, PROVIDERS, RETIRED_MODELS, Settings, env_api_key, load_dotenv_files
 from harness.errors import ConfigError
+
+APP_NAME = "Caret"
 
 
 @dataclass
 class Preferences:
     provider: str = "gemini"
-    model: str = "gemini-3.5-flash-lite"
+    model: str = "gemini-3.8-flash"
     base_url: str = ""
     act: bool = True
     on_top: bool = True
@@ -22,8 +25,16 @@ class Preferences:
 
 
 def app_dir() -> Path:
-    root = Path(os.environ.get("APPDATA", str(Path.home()))) / "CU"
+    base = Path(os.environ.get("APPDATA", str(Path.home())))
+    root = base / APP_NAME
     root.mkdir(parents=True, exist_ok=True)
+    for legacy_name in ("CU", "Vantage"):
+        legacy = base / legacy_name
+        for name in ("settings.json", "api_key"):
+            source = legacy / name
+            dest = root / name
+            if source.is_file() and not dest.exists():
+                shutil.copyfile(source, dest)
     return root
 
 
@@ -40,7 +51,9 @@ def load_preferences() -> Preferences:
     if provider in PROVIDERS:
         prefs.provider = provider
     model = str(data.get("model") or "").strip()
-    prefs.model = model or DEFAULT_MODELS.get(prefs.provider, "")
+    if not model or model in RETIRED_MODELS:
+        model = DEFAULT_MODELS.get(prefs.provider, "")
+    prefs.model = model
     prefs.base_url = str(data.get("base_url") or "")
     prefs.act = bool(data.get("act", True))
     prefs.on_top = bool(data.get("on_top", True))

@@ -12,22 +12,23 @@ from tkinter import ttk
 from harness.agent import probe_model
 from harness.chat import ChatEvent, ChatSession
 from harness.config import DEFAULT_MODELS, PROVIDERS
-from harness.execute import WindowsDesktop
+from harness.execute import SessionDesktop
 from harness.observe import Target, foreground_window, list_windows, other_window_lines
 from harness.providers import build_provider
 from harness.routing import choose_window
 from harness.settings import Preferences, has_credentials, load_preferences, runtime_settings, save_preferences, write_stored_key
 from harness.voice import listen_once
 
-BG = "#f4f1ea"
-INK = "#1c1915"
-MUTED = "#6f685f"
-LINE = "#e4ddd2"
-ACCENT = "#0f6e56"
-ACCENT_DARK = "#0c5946"
-USER = "#e5f3ee"
-RING = "#e85d04"
-CARD = "#fffdf9"
+BG = "#101114"
+INK = "#f4f4f5"
+MUTED = "#a1a1aa"
+LINE = "#2a2c33"
+ACCENT = "#3b82f6"
+ACCENT_DARK = "#1d4ed8"
+USER = "#1a2e26"
+RING = "#ff8a3d"
+CARD = "#181a1f"
+FIELD = "#12141a"
 
 
 class Highlighter:
@@ -71,8 +72,6 @@ class ChatApp:
         self.cancel: threading.Event | None = None
         self.busy = False
         self.listening = False
-        self.followed: tuple[int, str] | None = None
-        self.pinned: tuple[int, str] | None = None
         self.windows: list = []
         self._last_escape = 0.0
         self._build()
@@ -82,19 +81,36 @@ class ChatApp:
 
     def _build(self) -> None:
         root = self.root
-        root.title("CU")
+        root.title("Caret")
         root.configure(bg=BG)
-        root.minsize(420, 560)
+        root.minsize(460, 620)
+        style = ttk.Style(root)
+        try:
+            style.theme_use("clam")
+        except tk.TclError:
+            pass
+        style.configure(
+            "TCombobox",
+            fieldbackground=FIELD,
+            background=CARD,
+            foreground=INK,
+            arrowcolor=INK,
+            bordercolor=LINE,
+            lightcolor=LINE,
+            darkcolor=LINE,
+        )
+        style.map("TCombobox", fieldbackground=[("readonly", FIELD)], foreground=[("readonly", INK)])
         screen_w = root.winfo_screenwidth()
         root.geometry(f"440x680+{max(screen_w - 480, 20)}+36")
         root.protocol("WM_DELETE_WINDOW", root.destroy)
 
         header = tk.Frame(root, bg=BG)
         header.pack(fill="x", padx=16, pady=(14, 6))
-        tk.Label(header, text="CU", bg=BG, fg=INK, font=("Segoe UI", 18, "bold")).pack(side="left")
-        tk.Label(header, text="drives the app you name", bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(
-            side="left", padx=(8, 0), pady=(6, 0)
+        tk.Label(header, text="Caret", bg=BG, fg=INK, font=("Segoe UI", 18, "bold")).pack(side="left")
+        self.model_label = tk.Label(
+            header, text=self.prefs.model, bg=BG, fg=MUTED, font=("Segoe UI", 9)
         )
+        self.model_label.pack(side="left", padx=(10, 0), pady=(6, 0))
         self.settings_button = tk.Button(
             header, text="Settings", command=self._open_settings, relief="flat", bg=BG, fg=ACCENT, font=("Segoe UI", 9)
         )
@@ -143,23 +159,31 @@ class ChatApp:
 
     def _build_chat(self) -> None:
         self.chat = tk.Frame(self.body, bg=BG)
-        target_row = tk.Frame(self.chat, bg=BG)
-        target_row.pack(fill="x", padx=16, pady=(0, 6))
-        tk.Label(target_row, text="Window", bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(side="left")
-        self.target = ttk.Combobox(target_row, state="readonly")
-        self.target.pack(side="left", fill="x", expand=True, padx=(8, 0))
-        self.target.bind("<<ComboboxSelected>>", self._pin_selected)
-        self._set_targets(["App in front"])
-
         options = tk.Frame(self.chat, bg=BG)
         options.pack(fill="x", padx=16)
         self.do_it = tk.BooleanVar(value=self.prefs.act)
         self.ontop = tk.BooleanVar(value=self.prefs.on_top)
         tk.Checkbutton(
-            options, text="Do it", variable=self.do_it, command=self._save_toggles, bg=BG, fg=INK, selectcolor=BG
+            options,
+            text="Do it",
+            variable=self.do_it,
+            command=self._save_toggles,
+            bg=BG,
+            fg=INK,
+            selectcolor=CARD,
+            activebackground=BG,
+            activeforeground=INK,
         ).pack(side="left")
         tk.Checkbutton(
-            options, text="On top", variable=self.ontop, command=self._save_toggles, bg=BG, fg=INK, selectcolor=BG
+            options,
+            text="On top",
+            variable=self.ontop,
+            command=self._save_toggles,
+            bg=BG,
+            fg=INK,
+            selectcolor=CARD,
+            activebackground=BG,
+            activeforeground=INK,
         ).pack(side="left", padx=(12, 0))
 
         self.transcript = tk.Text(
@@ -169,12 +193,36 @@ class ChatApp:
         self.transcript.tag_configure("user", background=USER, spacing1=8, spacing3=6, lmargin1=8, lmargin2=8)
         self.transcript.tag_configure("cu", spacing1=8, spacing3=2)
         self.transcript.tag_configure("meta", foreground=MUTED, font=("Segoe UI", 9))
-        self._write("cu", "Name the app and the change. I'll find the window, ring the control, and do it.")
-        self._write("meta", "Mic listens in this window. Stop, or Escape twice, cancels it.")
+        self._write("cu", "Say the app and the change. Caret finds the window, rings the control, and does it.")
+        self._write("meta", "Mic stays in this window. Stop, or Escape twice, cancels the next step.")
+
+        self.listen_bar = tk.Frame(self.chat, bg="#1a2744", highlightbackground=ACCENT, highlightthickness=1)
+        self.listen_label = tk.Label(
+            self.listen_bar,
+            text="Listening",
+            bg="#1a2744",
+            fg=INK,
+            font=("Segoe UI", 10, "bold"),
+        )
+        self.listen_label.pack(side="left", padx=12, pady=8)
+        tk.Label(
+            self.listen_bar,
+            text="Pause when you finish. Stop cancels.",
+            bg="#1a2744",
+            fg=MUTED,
+            font=("Segoe UI", 9),
+        ).pack(side="left")
 
         composer = tk.Frame(self.chat, bg=BG)
         composer.pack(fill="x", padx=16, pady=(0, 6))
-        self.entry = tk.Entry(composer, font=("Segoe UI", 11), relief="flat", bg=CARD)
+        self.entry = tk.Entry(
+            composer,
+            font=("Segoe UI", 11),
+            relief="flat",
+            bg=FIELD,
+            fg=INK,
+            insertbackground=INK,
+        )
         self.entry.pack(side="left", fill="x", expand=True, ipady=7)
         self.entry.bind("<Return>", lambda _event: self.send())
         self.entry.bind("<Escape>", self._escape)
@@ -208,7 +256,15 @@ class ChatApp:
             self.model_var.set(DEFAULT_MODELS.get(provider, ""))
 
     def _entry(self, parent: tk.Widget, variable: tk.StringVar, secret: bool = False) -> tk.Entry:
-        return tk.Entry(parent, textvariable=variable, show="•" if secret else "", relief="flat", bg="#f7f4ee")
+        return tk.Entry(
+            parent,
+            textvariable=variable,
+            show="•" if secret else "",
+            relief="flat",
+            bg=FIELD,
+            fg=INK,
+            insertbackground=INK,
+        )
 
     def _field(self, parent: tk.Frame, label: str, widget: tk.Widget) -> None:
         tk.Label(parent, text=label, bg=CARD, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", padx=16)
@@ -259,6 +315,7 @@ class ChatApp:
             return
         save_preferences(prefs)
         self.prefs = prefs
+        self.model_label.configure(text=prefs.model)
         self.do_it.set(prefs.act)
         self.ontop.set(prefs.on_top)
         self._apply_ontop()
@@ -293,24 +350,6 @@ class ChatApp:
     def _apply_ontop(self) -> None:
         self.root.attributes("-topmost", bool(self.prefs.on_top if not hasattr(self, "ontop") else self.ontop.get()))
 
-    def _set_targets(self, labels: list[str]) -> None:
-        current = self.target.get()
-        self.target["values"] = labels
-        if current in labels:
-            self.target.set(current)
-        elif labels:
-            self.target.set(labels[0])
-
-    def _pin_selected(self, _event=None) -> None:
-        label = self.target.get()
-        if label == "App in front":
-            self.pinned = None
-            return
-        for info in self.windows:
-            if _label(info) == label:
-                self.pinned = (info.pid, info.title)
-                return
-
     def _poll(self) -> None:
         try:
             self._refresh_windows()
@@ -320,27 +359,13 @@ class ChatApp:
 
     def _refresh_windows(self) -> None:
         me = os.getpid()
-        found = [info for info in list_windows() if info.pid != me]
-        self.windows = found
-        self._set_targets(["App in front"] + [_label(info) for info in found])
-        if self.pinned is None and not self.busy:
-            try:
-                front = foreground_window()
-            except Exception:
-                front = None
-            if front is not None and front.pid != me:
-                self.followed = (front.pid, front.title)
-                if not self.listening:
-                    self._set_status(f"Following {front.title}")
+        self.windows = [info for info in list_windows() if info.pid != me]
 
     def send(self) -> None:
         text = self.entry.get().strip()
         if not text or self.busy:
             return
         target, note = self._target_for(text)
-        if target is None:
-            self._write("meta", "Click the app you want, or name it in the message.")
-            return
         self.entry.delete(0, "end")
         self._write("user", text)
         if note:
@@ -361,9 +386,9 @@ class ChatApp:
         self.listening = True
         self.cancel = threading.Event()
         self.speak_button.configure(text="Listening")
-        self.entry.delete(0, "end")
-        self.entry.insert(0, "Listening in this window…")
-        self.entry.configure(state="disabled")
+        self._listen_started = time.monotonic()
+        self.listen_bar.pack(fill="x", padx=16, pady=(0, 8), before=self.entry.master)
+        self._tick_listen()
         threading.Thread(target=self._listen, daemon=True).start()
 
     def stop(self) -> None:
@@ -399,6 +424,7 @@ class ChatApp:
         self.listening = False
         self.busy = False
         self.speak_button.configure(text="Mic")
+        self.listen_bar.pack_forget()
         self.entry.configure(state="normal")
         self.entry.delete(0, "end")
 
@@ -406,7 +432,7 @@ class ChatApp:
         try:
             settings = runtime_settings()
             provider = build_provider(settings)
-            desktop = WindowsDesktop(target)
+            desktop = SessionDesktop(target, os.getpid())
 
             def others() -> list[str]:
                 return other_window_lines(desktop.target.pid)
@@ -430,18 +456,10 @@ class ChatApp:
             self.root.after(0, self._idle)
 
     def _target_for(self, text: str) -> tuple[Target | None, str]:
-        if self.pinned is not None:
-            pid, title = self.pinned
-            return Target(pid=pid, title=title), ""
         match = choose_window(text, self.windows or _safe_windows(), skip_pid=os.getpid())
-        if match is not None:
-            return Target(pid=match.pid, title=match.title), f"Using {match.title}"
-        if self.followed is None:
-            self._refresh_windows()
-        if self.followed is None:
+        if match is None:
             return None, ""
-        pid, title = self.followed
-        return Target(pid=pid, title=title), ""
+        return Target(pid=match.pid, title=match.title, process=match.process), f"Working in {match.title}"
 
     def _show(self, event: ChatEvent) -> None:
         if event.kind == "say":
@@ -463,6 +481,13 @@ class ChatApp:
         if self.status.cget("text") in {"Working", "Stopping", "Reading the window"}:
             self._set_status("Ready")
 
+    def _tick_listen(self) -> None:
+        if not self.listening:
+            return
+        elapsed = time.monotonic() - self._listen_started
+        self.listen_label.configure(text=f"Listening  {elapsed:0.0f}s")
+        self.root.after(200, self._tick_listen)
+
     def _set_status(self, text: str) -> None:
         self.status.configure(text=text)
 
@@ -478,12 +503,6 @@ class ChatApp:
         if not hasattr(self, "_highlighter"):
             self._highlighter = Highlighter(self.root)
         return self._highlighter
-
-
-def _label(info) -> str:
-    title = info.title if len(info.title) <= 48 else info.title[:45] + "..."
-    process = info.process or "app"
-    return f"{title}  ·  {process}"
 
 
 def _safe_windows():

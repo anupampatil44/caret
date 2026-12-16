@@ -10,10 +10,11 @@ from harness.errors import ConfigError
 PROVIDERS = ("gemini", "openai", "anthropic", "openai-compatible")
 ALIASES = {"google": "gemini"}
 DEFAULT_MODELS = {
-    "gemini": "gemini-3.5-flash-lite",
+    "gemini": "gemini-3.8-flash",
     "openai": "gpt-4.1-mini",
     "anthropic": "claude-sonnet-4-5",
 }
+RETIRED_MODELS = {"gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"}
 
 
 @dataclass

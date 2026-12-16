@@ -14,6 +14,7 @@ ACTIONS = {
     "press",
     "scroll",
     "focus_window",
+    "open_app",
     "highlight",
     "done",
     "fail",
@@ -72,6 +73,8 @@ class Action:
             return f"press {self.keys}"
         if self.name == "scroll":
             return f"scroll #{self.id} {self.direction} x{self.amount or 3}"
+        if self.name == "open_app":
+            return f"open {self.title}"
         if self.name == "focus_window":
             bits = []
             if self.title:
@@ -210,6 +213,8 @@ def parse_action(raw: str | dict) -> Action:
     process = _optional_text(data.get("process"))
     if name == "focus_window" and not title and not process:
         raise ParseError("focus_window needs a title or a process")
+    if name == "open_app" and not title:
+        raise ParseError("open_app needs an app name")
     message = _optional_text(data.get("message"))
     if message and len(message) > 300:
         message = message[:300]

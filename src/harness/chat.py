@@ -136,5 +136,5 @@ class ChatSession:
             **kwargs,
         )
         if result.said:
-            self.lines.append("CU: " + " ".join(result.said))
+            self.lines.append("Caret: " + " ".join(result.said))
         return result

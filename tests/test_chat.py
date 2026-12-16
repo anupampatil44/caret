@@ -104,7 +104,7 @@ def test_session_keeps_the_conversation():
     session.lines.append("User: earlier")
     session.send("now what", desk, provider, execute=True, on_event=lambda _event: None)
     assert session.lines[0] == "User: earlier"
-    assert session.lines[-1].startswith("CU:")
+    assert session.lines[-1].startswith("Caret:")
 
 
 class FlakyDesktop(FakeDesktop):
@@ -127,6 +127,34 @@ def test_a_failed_step_gets_another_try():
     result = chat_turn("set the name", desk, provider, execute=True, on_event=lambda _event: None)
     assert result.status == "done"
     assert desk.performed == ["set_value", "set_value"]
+
+
+def test_calc_alias_selects_calculator():
+    windows = [
+        type("W", (), {"pid": 4, "process": "Notepad.exe", "title": "Untitled - Notepad"})(),
+        type("W", (), {"pid": 9, "process": "CalculatorApp.exe", "title": "Calculator"})(),
+    ]
+    chosen = choose_window("what's 12 times 4 on calc", windows, skip_pid=1)
+    assert chosen.title == "Calculator"
+
+
+def test_retired_lite_model_is_replaced(tmp_path, monkeypatch):
+    monkeypatch.setattr("harness.settings.app_dir", lambda: tmp_path)
+    (tmp_path / "settings.json").write_text(
+        '{"provider":"gemini","model":"gemini-3.5-flash-lite"}',
+        encoding="utf-8",
+    )
+    assert load_preferences().model == "gemini-3.8-flash"
+
+
+def test_open_app_rejects_unknown_programs():
+    from harness.guard import guard
+
+    desktop = Observation("Demo", "demo.exe", 1, [])
+    allowed = guard(parse_action('{"action":"open_app","title":"Calculator"}'), desktop)
+    blocked = guard(parse_action('{"action":"open_app","title":"powershell"}'), desktop)
+    assert allowed.ok
+    assert not blocked.ok
 
 
 def test_request_names_the_window():

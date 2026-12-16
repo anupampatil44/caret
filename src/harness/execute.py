@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import ctypes
+import subprocess
 import time
 from ctypes import wintypes
 
 from harness.actions import Action, literal_sendkeys, to_sendkeys
 from harness.errors import ActionError
-from harness.observe import Observation, Target, capture, resolve_window, runtime_id, short_role, top_level
+from harness.observe import Observation, Target, capture, list_windows, resolve_window, runtime_id, short_role, top_level
+from harness.routing import APP_CATALOG, canonical_app
 
 
 class WindowsDesktop:
@@ -27,7 +29,52 @@ class WindowsDesktop:
             activate(info.control)
             self.target = Target(title=info.title, process=info.process, pid=info.pid)
             return f"focused {info.title} ({info.process})"
+        if action.name == "open_app":
+            info = launch_app(action.title or "")
+            self.target = Target(title=info.title, process=info.process, pid=info.pid)
+            return f"opened {info.title}"
         return perform(action, observation)
+
+
+class SessionDesktop:
+    """Starts from a chosen window, or from the desktop until the model opens or focuses one."""
+
+    def __init__(self, target: Target | None, avoid_pid: int):
+        self.avoid_pid = avoid_pid
+        self.desktop = WindowsDesktop(target) if target is not None and target.pid else None
+
+    def capture(self) -> Observation:
+        if self.desktop is None:
+            return Observation(window_title="Desktop", process_name="", pid=0, elements=[])
+        observation = self.desktop.capture()
+        if observation.pid == self.avoid_pid:
+            self.desktop = None
+            return Observation(window_title="Desktop", process_name="", pid=0, elements=[])
+        return observation
+
+    def perform(self, action: Action, observation: Observation) -> str:
+        if self.desktop is None:
+            if action.name not in {"open_app", "focus_window"}:
+                raise ActionError("Name the app to open, or say which open window to use.")
+            self.desktop = WindowsDesktop(Target())
+        result = self.desktop.perform(action, observation)
+        return result
+
+
+def launch_app(name: str):
+    canonical = canonical_app(name)
+    if canonical is None:
+        raise ActionError(f"{name} is not an app Caret can open")
+    subprocess.Popen([APP_CATALOG[canonical]])
+    deadline = time.time() + 8
+    while time.time() < deadline:
+        for info in list_windows():
+            title = info.title.casefold()
+            process = info.process.casefold()
+            if canonical in title or canonical in process or (canonical == "calculator" and "calc" in process):
+                return info
+        time.sleep(0.25)
+    raise ActionError(f"Opened {canonical}, but its window did not appear.")
 
 
 def perform(action: Action, observation: Observation) -> str:

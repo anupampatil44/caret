@@ -23,7 +23,7 @@ WM_DESTROY = 0x0002
 WM_COMMAND = 0x0111
 
 CLASS_NAME = "CUHarnessTarget"
-WINDOW_TITLE = "CU Harness Target"
+WINDOW_TITLE = "Caret Target"
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)

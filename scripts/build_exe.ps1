@@ -4,11 +4,11 @@ $python = Join-Path (Get-Location) ".venv\Scripts\python.exe"
 if (-not (Test-Path $python)) {
     $python = "python"
 }
-& $python -m PyInstaller --noconfirm --clean --windowed --name CU --paths src `
+& $python -m PyInstaller --noconfirm --clean --windowed --name Caret --paths src `
     --hidden-import uiautomation `
     --hidden-import dotenv `
     --hidden-import google.genai `
     --hidden-import openai `
     --hidden-import anthropic `
     src/harness/app.py
-Write-Host "Built dist\CU\CU.exe"
+Write-Host "Built dist\Caret\Caret.exe"

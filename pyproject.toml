@@ -1,7 +1,7 @@
 [project]
-name = "computer-use-harness"
+name = "caret"
 version = "0.1.0"
-description = "Windows diagnostic harness that drives one app from its accessibility tree and a chat API"
+description = "Caret is a Windows app that drives other apps from a chat window"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -19,7 +19,7 @@ dev = ["pytest>=8.0"]
 cu = "harness.cli:main"
 
 [project.gui-scripts]
-cu-chat = "harness.app:main"
+caret = "harness.app:main"
 
 [build-system]
 requires = ["setuptools>=68"]
