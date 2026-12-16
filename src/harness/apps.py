@@ -33,6 +33,8 @@ CONCEPTS = {
     "notes": ("notepad", "onenote"),
     "note": ("notepad", "onenote"),
     "browser": ("chrome", "msedge", "firefox", "brave"),
+    "store": ("microsoft store", "store"),
+    "msft": ("microsoft store", "store"),
 }
 _SKIP_NAME = re.compile(
     r"uninstall|readme|help|license|what's new|release notes|webview2",

@@ -47,7 +47,9 @@ def chat_turn(
             return ChatResult("stopped", said)
         on_event(ChatEvent("status", "Reading the window"))
         observation = desktop.capture()
-        on_event(ChatEvent("status", observation.window_title or "Untitled window"))
+        from harness.observe import window_label
+
+        on_event(ChatEvent("status", window_label(observation.window_title, observation.process_name)))
         others = others_provider() if others_provider else []
         raw = provider.complete(
             CHAT_SYSTEM,

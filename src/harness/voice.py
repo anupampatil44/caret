@@ -18,8 +18,12 @@ def dictate(cancel: threading.Event | None = None, on_update=None) -> str:
     """Record from the microphone and transcribe it with Parakeet on this PC."""
     update = on_update or (lambda *_args: None)
     pcm, heard = _record(cancel, update)
-    if not heard or not pcm:
-        raise VoiceError("The microphone was on, and it didn't hear anything.")
+    if not pcm:
+        raise VoiceError("The microphone did not record. Check Windows sound settings.")
+    if not heard:
+        raise VoiceError(
+            "Microphone Array is silent. Unmute it in Windows sound settings, then try again."
+        )
     update("phase", "Transcribing with Parakeet")
     from harness.parakeet import transcribe
 
@@ -143,7 +147,7 @@ def _record(cancel: threading.Event | None, update, seconds: float = 16.0) -> tu
                     header.dwBytesRecorded = 0
                     winmm.waveInAddBuffer(device, ctypes.byref(header), ctypes.sizeof(header))
             update("level", level)
-            if level > 0.02:
+            if level > 0.008:
                 heard = True
                 quiet_at = None
             elif heard:

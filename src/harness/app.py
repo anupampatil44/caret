@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -14,7 +15,7 @@ from harness.chat import ChatEvent, ChatSession
 from harness.config import DEFAULT_MODELS, PROVIDERS
 from harness.apps import app_from_request
 from harness.execute import SessionDesktop, launch_app
-from harness.observe import Target, list_windows
+from harness.observe import Target, list_windows, window_label
 from harness.providers import build_provider
 from harness.routing import choose_window
 from harness.settings import (
@@ -42,6 +43,7 @@ class DesktopApi:
         self._busy = False
         self._open_windows: list = []
         self._chosen: Target | None = None
+        self._pinned = False
 
     def _bind(self, window) -> None:
         self._window = window
@@ -102,7 +104,7 @@ class DesktopApi:
     def targets(self) -> list[dict]:
         self._refresh()
         return [
-            {"pid": info.pid, "title": info.title, "process": info.process}
+            {"pid": info.pid, "title": window_label(info.title, info.process), "process": info.process}
             for info in self._open_windows
         ]
 
@@ -110,12 +112,14 @@ class DesktopApi:
         pid = int(pid or 0)
         if pid == 0:
             self._chosen = None
+            self._pinned = False
             return ""
         self._refresh()
         for info in self._open_windows:
             if info.pid == pid:
                 self._chosen = Target(pid=info.pid, title=info.title, process=info.process)
-                return info.title
+                self._pinned = True
+                return window_label(info.title, info.process)
         self._chosen = None
         return ""
 
@@ -161,17 +165,19 @@ class DesktopApi:
         try:
             self.set_act(act)
             self._refresh()
-            match = None if self._chosen and self._chosen.pid else choose_window(text, self._open_windows, skip_pid=os.getpid())
+            explicit = bool(re.search(r"\b(open|launch|start|switch)\b", text, re.I))
+            pinned = self._pinned and self._chosen and self._chosen.pid and not explicit
+            match = None if pinned else choose_window(text, self._open_windows, skip_pid=os.getpid())
             target = None
-            if self._chosen and self._chosen.pid:
+            if pinned:
                 target = self._chosen
-                self._push({"type": "context", "pid": target.pid, "title": target.title or ""})
-                self._push({"type": "think", "text": f"Using {target.title}"})
+                label = window_label(target.title or "", target.process or "")
+                self._push({"type": "context", "pid": target.pid, "title": label})
+                self._push({"type": "think", "text": f"Using {label}"})
             elif match is not None:
                 target = Target(pid=match.pid, title=match.title, process=match.process)
-                self._chosen = target
-                self._push({"type": "context", "pid": target.pid, "title": target.title or ""})
-                self._push({"type": "think", "text": f"Using {match.title}"})
+                label = window_label(match.title, match.process)
+                self._push({"type": "think", "text": f"Using {label}"})
             else:
                 installed = app_from_request(text)
                 if installed is not None and act:
@@ -182,8 +188,10 @@ class DesktopApi:
                     else:
                         target = Target(pid=info.pid, title=info.title, process=info.process)
                         self._chosen = target
-                        self._push({"type": "context", "pid": info.pid, "title": info.title})
-                        self._push({"type": "think", "text": f"Opened {installed.name}"})
+                        self._pinned = True
+                        label = window_label(info.title, info.process)
+                        self._push({"type": "context", "pid": info.pid, "title": label})
+                        self._push({"type": "think", "text": f"Opened {label}"})
                 elif installed is not None:
                     self._push({"type": "meta", "text": f"Would open {installed.name}"})
             settings = runtime_settings()

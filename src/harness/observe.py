@@ -144,14 +144,11 @@ def resolve_window(target: Target) -> WindowInfo:
         if target.pid is None and title is None and process is None:
             continue
         matches.append(info)
-    detail = _target_detail(title, process, target.pid)
     if not matches:
-        raise TargetError(f"No window matched {detail}.")
+        raise TargetError("Couldn't find that window.")
     if len(matches) > 1:
-        shown = ", ".join(f"{item.title} ({item.process})" for item in matches[:8])
-        raise TargetError(
-            f"{len(matches)} windows matched {detail}. Pass a more specific --window or --pid. {shown}"
-        )
+        shown = ", ".join(window_label(item.title, item.process) for item in matches[:4])
+        raise TargetError(f"Several windows match. Pick one from the menu. {shown}")
     return matches[0]
 
 
@@ -171,13 +168,45 @@ def foreground_window() -> WindowInfo:
     return info
 
 
+_PROCESS_NAMES = {
+    "chrome.exe": "Chrome",
+    "msedge.exe": "Edge",
+    "firefox.exe": "Firefox",
+    "notepad.exe": "Notepad",
+    "windowsterminal.exe": "Terminal",
+    "explorer.exe": "File Explorer",
+    "applicationframehost.exe": "Windows app",
+    "store.exe": "Microsoft Store",
+    "calculatorapp.exe": "Calculator",
+    "winword.exe": "Word",
+    "excel.exe": "Excel",
+    "outlook.exe": "Outlook",
+}
+
+
+def window_label(title: str, process: str = "") -> str:
+    """A name a person can read. File paths never become the label."""
+    title = " ".join((title or "").split())
+    process = (process or "").strip()
+    pretty = _PROCESS_NAMES.get(process.casefold(), "")
+    if not pretty and process:
+        pretty = process.removesuffix(".exe").removesuffix(".EXE")
+    path_like = (":\\" in title) or title.startswith("\\\\") or title.count("\\") >= 2
+    if path_like or not title:
+        return pretty or "Window"
+    if len(title) > 42:
+        title = title[:39].rstrip() + "…"
+    if pretty and pretty.casefold() not in title.casefold():
+        return f"{pretty} — {title}"
+    return title
+
+
 def other_window_lines(skip_pid: int | None, limit: int = 20) -> list[str]:
     lines = []
     for info in list_windows():
         if skip_pid is not None and info.pid == skip_pid:
             continue
-        label = f"{info.process} | {info.title}" if info.process else info.title
-        lines.append(label)
+        lines.append(window_label(info.title, info.process))
         if len(lines) >= limit:
             break
     return lines

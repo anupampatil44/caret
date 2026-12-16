@@ -5,6 +5,37 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Caret</title>
   <style>
+    /* Chat surface adapted from AGiXT Desktop (MIT), Josh-XT/AGiXT ui/src/styles.css */
+    :root, :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #1f1f1f;
+      --panel: #181818;
+      --panel-2: #2a2a2a;
+      --border: rgba(255,255,255,0.09);
+      --text: #e6e8ee;
+      --text-dim: #a1a7b5;
+      --text-faint: #6f7585;
+      --accent: #6b7bff;
+      --accent-2: #9a6cff;
+      --user-bubble: var(--accent);
+      --assistant-bubble: rgba(36, 41, 56, 0.95);
+      --activity-thought: rgba(120, 90, 200, 0.22);
+      --radius: 12px;
+      --radius-sm: 8px;
+      --font: "Segoe UI", system-ui, sans-serif;
+      --ink-950: 31 31 31;
+      --ink-900: 24 24 24;
+      --ink-800: 42 42 42;
+      --ink-700: 70 70 78;
+      --ink-500: 143 140 132;
+      --ink-300: 194 192 182;
+      --ink-100: 230 232 238;
+      --ink-50: 230 232 238;
+      --primary-500: 107 123 255;
+      --primary-600: 107 123 255;
+      --danger: 227 69 85;
+      --success: 141 192 127;
+    }
     :root[data-theme="dark"] {
       color-scheme: dark;
       --ink-950: 31 30 29;
@@ -25,11 +56,58 @@
       width: 100%; height: 100%; margin: 0; overflow: hidden;
     }
     body {
-      font-family: Inter, "Segoe UI", system-ui, sans-serif;
-      background: rgb(var(--ink-950));
-      color: rgb(var(--ink-50));
+      font-family: var(--font);
+      background: var(--bg);
+      color: var(--text);
       -webkit-font-smoothing: antialiased;
     }
+    .messages { display: flex; flex-direction: column; gap: 10px; }
+    .message { display: flex; flex-direction: column; max-width: 100%; }
+    .message-row { display: flex; }
+    .message-user { align-items: flex-end; }
+    .message-user .message-row { justify-content: flex-end; }
+    .bubble {
+      border-radius: var(--radius); padding: 10px 12px; font-size: 13px; line-height: 1.5;
+      max-width: 92%; overflow-wrap: anywhere;
+    }
+    .message-user .bubble { background: var(--user-bubble); color: #fff; border-bottom-right-radius: 4px; }
+    .message-assistant .bubble { background: var(--assistant-bubble); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+    .activity { background: var(--activity-thought); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 12px; }
+    .activity-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px; color: var(--text-dim); }
+    .activity-title { color: var(--text); }
+    .activity-spinner {
+      width: 10px; height: 10px; border-radius: 50%;
+      border: 2px solid var(--text-faint); border-top-color: var(--accent);
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .composer { background: var(--panel); padding: 8px 10px 10px; }
+    .composer-row { display: flex; align-items: flex-end; gap: 6px; }
+    .composer-input {
+      flex: 1; background: var(--panel-2); color: var(--text);
+      border: 1px solid var(--border); border-radius: var(--radius-sm);
+      padding: 8px 10px; font: inherit; font-size: 13px; line-height: 1.4;
+      resize: none; min-height: 36px; max-height: 120px;
+    }
+    .composer-input:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+    .icon-btn, .send-btn {
+      width: 32px; height: 32px; flex: 0 0 auto; border: 0; border-radius: 8px;
+      background: transparent; color: var(--text-dim); cursor: pointer;
+      display: grid; place-items: center;
+    }
+    .icon-btn:hover { color: var(--text); background: rgba(255,255,255,0.06); }
+    .send-btn { background: var(--accent); color: #fff; }
+    .send-btn:hover { background: var(--accent-2); }
+    .send-btn[hidden] { display: none; }
+    .send-btn.stop-btn { background: #e34555; }
+    .send-btn.stop-btn:hover { background: #c83a48; }
+    .mic-btn[data-state="recording"] { color: #fff; background: #e34555; }
+    .mic-btn .mic-icon-idle, .mic-btn .mic-icon-busy { display: none; }
+    .mic-btn[data-state="idle"] .mic-icon-idle,
+    .mic-btn[data-state="recording"] .mic-icon-idle { display: block; }
+    .mic-btn[data-state="busy"] .mic-icon-busy { display: block; animation: spin 0.8s linear infinite; }
+    .composer-status { font-size: 11px; color: var(--text-faint); min-height: 16px; margin-top: 4px; }
+    .composer-status:empty { display: none; }
     #app {
       width: 100vw; height: 100vh; max-width: 100vw;
       display: flex; flex-direction: column; overflow: hidden; min-width: 0;
@@ -155,14 +233,22 @@
         <option value="0">Caret picks the window</option>
       </select>
     </header>
-    <main id="log"></main>
-    <div id="listen"><span class="meter"><span id="level"></span></span><strong id="clock">Listening</strong><span id="heard">Click the square when you finish.</span></div>
+    <main id="log" class="messages"></main>
+    <div id="listen" hidden><span id="level"></span><strong id="clock">Listening</strong><span id="heard"></span></div>
     <form class="composer" id="composer">
-      <div class="bar" id="bar">
-        <textarea id="input" rows="1" placeholder="What should Caret do?"></textarea>
-        <button class="icon" id="mic" type="button" aria-label="Microphone">Mic</button>
-        <button class="go" id="go" type="button" aria-label="Send"><span class="word">Send</span><i class="mark"></i></button>
+      <div class="composer-row" id="bar">
+        <textarea id="input" class="composer-input" rows="1" placeholder="Ask Caret…"></textarea>
+        <button class="icon-btn mic-btn" id="mic" type="button" data-state="idle" aria-label="Microphone" title="Record, then click the square">
+          <svg class="mic-icon-idle" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></svg>
+          <span class="mic-icon-recording" aria-hidden="true"></span>
+          <svg class="mic-icon-busy" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-dasharray="40" stroke-linecap="round"/></svg>
+        </button>
+        <button class="send-btn" id="go" type="button" aria-label="Send" title="Send">➤</button>
+        <button class="send-btn stop-btn" id="stop" type="button" aria-label="Stop" title="Stop" hidden>
+          <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/></svg>
+        </button>
       </div>
+      <div class="composer-status" id="status"></div>
     </form>
     <div id="status"></div>
   </div>
@@ -201,18 +287,24 @@
 
     function add(kind, text) {
       if (!text) return;
-      const node = document.createElement("div");
-      node.className = "msg " + (kind === "user" ? "user" : kind === "meta" || kind === "error" || kind === "action" ? "meta" : "caret");
-      node.textContent = text;
-      log.appendChild(node);
+      const wrap = document.createElement("div");
+      const user = kind === "user";
+      wrap.className = "message " + (user ? "message-user" : "message-assistant");
+      const row = document.createElement("div");
+      row.className = "message-row";
+      const bubble = document.createElement("div");
+      bubble.className = "bubble";
+      bubble.textContent = text;
+      row.appendChild(bubble);
+      wrap.appendChild(row);
+      log.appendChild(wrap);
       log.scrollTop = log.scrollHeight;
     }
 
     function setStatus(text) { status.textContent = text || ""; }
     function setSquare(on) {
-      const go = document.getElementById("go");
-      go.classList.toggle("square", !!on);
-      go.setAttribute("aria-label", on ? "Stop" : "Send");
+      document.getElementById("go").hidden = !!on;
+      document.getElementById("stop").hidden = !on;
     }
     function think(text) {
       if (!text) return;
@@ -220,10 +312,12 @@
       if (!node) {
         node = document.createElement("div");
         node.id = "thinking";
-        node.className = "msg thinking";
+        node.className = "activity";
+        node.dataset.type = "thought";
+        node.innerHTML = '<div class="activity-head"><span class="activity-spinner"></span><span class="activity-title"></span></div>';
         log.appendChild(node);
       }
-      node.textContent = text;
+      node.querySelector(".activity-title").textContent = text;
       log.scrollTop = log.scrollHeight;
     }
     function clearThink() {
@@ -267,12 +361,9 @@
     };
 
     function startClock() {
-      listen.hidden = false;
-      listen.classList.add("show");
-      document.getElementById("bar").classList.add("live");
-      document.getElementById("mic").classList.add("live");
-      document.getElementById("mic").textContent = "On";
+      document.getElementById("mic").dataset.state = "recording";
       document.getElementById("heard").textContent = "Click the square when you finish.";
+      setStatus("Listening — click the square when you finish");
       setSquare(true);
       think("Listening");
       listenStarted = performance.now();
@@ -284,16 +375,15 @@
     }
     function stopClock() {
       clearInterval(listenTimer);
-      listen.classList.remove("show");
-      document.getElementById("bar").classList.remove("live");
-      document.getElementById("mic").classList.remove("live");
-      document.getElementById("mic").textContent = "Mic";
+      document.getElementById("mic").dataset.state = "idle";
+      setStatus("");
       setLevel(0);
     }
     function setLevel(value) {
       const amount = Math.max(0, Math.min(1, Number(value) || 0));
       document.getElementById("level").style.width = Math.round(amount * 100) + "%";
-      if (amount > 0.02) document.getElementById("heard").textContent = "Hearing you";
+      if (amount > 0.008) setStatus("Hearing you");
+      else if (document.getElementById("mic").dataset.state === "recording") setStatus("Listening — the mic is quiet");
     }
     function showPartial(text) {
       if (!text) return;
@@ -356,8 +446,8 @@
 
     document.getElementById("composer").addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (document.getElementById("go").classList.contains("square")) {
-        document.getElementById("go").click();
+      if (!document.getElementById("stop").hidden) {
+        document.getElementById("stop").click();
         return;
       }
       const text = input.value.trim();
@@ -383,15 +473,14 @@
         add("error", err && err.message ? err.message : String(err));
       }
     });
-    document.getElementById("go").addEventListener("click", async () => {
-      if (document.getElementById("go").classList.contains("square")) {
-        const bridge = await waitForBridge();
-        if (!bridge) return;
-        think("Stopping");
-        try { await bridge.stop(); } catch (err) { add("error", err && err.message ? err.message : String(err)); }
-        return;
-      }
+    document.getElementById("go").addEventListener("click", () => {
       document.getElementById("composer").requestSubmit();
+    });
+    document.getElementById("stop").addEventListener("click", async () => {
+      const bridge = await waitForBridge();
+      if (!bridge) return;
+      think("Stopping");
+      try { await bridge.stop(); } catch (err) { add("error", err && err.message ? err.message : String(err)); }
     });
     document.getElementById("mic").addEventListener("click", async () => {
       const bridge = await waitForBridge();

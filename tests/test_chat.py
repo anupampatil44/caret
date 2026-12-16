@@ -255,6 +255,41 @@ def test_session_desktop_exposes_its_target():
     assert desktop.target.pid is None
 
 
+def test_window_menu_hides_file_paths():
+    from harness.observe import window_label
+
+    label = window_label(
+        r"C:\Program Files\WindowsApps\Microsoft.WindowsStore_226\store.exe",
+        "WindowsTerminal.exe",
+    )
+    assert "\\" not in label
+    assert label == "Terminal"
+
+
+def test_missing_window_does_not_dump_a_path():
+    from harness.errors import TargetError
+    from harness.observe import Target, resolve_window
+
+    try:
+        resolve_window(Target(title=r"C:\no\such\window", process="missing.exe"))
+    except TargetError as exc:
+        assert "\\" not in str(exc)
+        assert "pid" not in str(exc).casefold()
+    else:
+        raise AssertionError("expected a miss")
+
+
+def test_store_request_finds_microsoft_store():
+    from harness.apps import InstalledApp, app_from_request
+
+    catalog = [
+        InstalledApp("Microsoft Store", r"C:\Store\Store.exe", "shortcut"),
+        InstalledApp("Google Chrome", r"C:\chrome\chrome.exe", "uninstall"),
+    ]
+    assert app_from_request("open msft store", catalog).name == "Microsoft Store"
+    assert app_from_request("open chrome", catalog).name == "Google Chrome"
+
+
 def test_parakeet_model_is_outside_the_repo():
     from harness.parakeet import model_dir
 
