@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 
 from harness.agent import probe_model
@@ -64,7 +65,8 @@ class DesktopApi:
         elif not has_credentials():
             return "Add an API key first."
         save_preferences(prefs)
-        self._push({"type": "ready", **self.boot()})
+        # The page is still inside this call. Updating it here freezes WebView2.
+        self._after({"type": "ready", **self.boot()})
         return f"Saved {prefs.provider}"
 
     def check(self, payload: dict) -> str:
@@ -85,29 +87,33 @@ class DesktopApi:
         prefs.act = bool(enabled)
         save_preferences(prefs)
 
-    def send(self, text: str, act: bool = True) -> None:
+    def send(self, text: str, act: bool = True) -> str:
         text = (text or "").strip()
-        if not text or self.busy:
-            return
-        self.set_act(act)
-        self.busy = True
-        self.cancel = threading.Event()
-        self._push({"type": "user", "text": text})
-        threading.Thread(target=self._run, args=(text, bool(act)), daemon=True).start()
-
-    def speak(self) -> None:
+        if not text:
+            return "empty"
         if self.busy:
-            return
+            return "busy"
         self.busy = True
         self.cancel = threading.Event()
-        self._push({"type": "listen_start"})
-        threading.Thread(target=self._listen, daemon=True).start()
+        threading.Thread(target=self._run, args=(text, bool(act)), daemon=True).start()
+        return "ok"
 
-    def stop(self) -> None:
+    def speak(self) -> str:
+        if self.busy:
+            return "busy"
+        self.busy = True
+        self.cancel = threading.Event()
+        threading.Thread(target=self._listen, daemon=True).start()
+        return "ok"
+
+    def stop(self) -> str:
         self.cancel.set()
-        self._push({"type": "status", "text": "Stopping"})
+        self._after({"type": "status", "text": "Stopping"})
+        return "ok"
 
     def _listen(self) -> None:
+        self._wait_until_the_click_has_returned()
+        self._push({"type": "listen_start"})
         try:
             heard = listen_once(cancel=self.cancel)
         except Exception as exc:
@@ -120,7 +126,9 @@ class DesktopApi:
         self.send(heard, load_preferences().act)
 
     def _run(self, text: str, act: bool) -> None:
+        self._wait_until_the_click_has_returned()
         try:
+            self.set_act(act)
             self._refresh()
             match = choose_window(text, self.windows, skip_pid=os.getpid())
             target = None
@@ -178,11 +186,25 @@ class DesktopApi:
         except Exception:
             self.windows = []
 
+    def _wait_until_the_click_has_returned(self) -> None:
+        # WebView2 deadlocks if Python evaluates script before the button call returns.
+        time.sleep(0.2)
+
+    def _after(self, payload: dict) -> None:
+        threading.Thread(target=self._push_later, args=(payload,), daemon=True).start()
+
+    def _push_later(self, payload: dict) -> None:
+        self._wait_until_the_click_has_returned()
+        self._push(payload)
+
     def _push(self, payload: dict) -> None:
         if self.window is None:
             return
         raw = json.dumps(payload)
-        self.window.evaluate_js(f"window.caret && window.caret.receive({raw})")
+        try:
+            self.window.evaluate_js(f"window.caret && window.caret.receive({raw})")
+        except Exception:
+            return
 
 
 def _prefs_from(payload: dict) -> Preferences:

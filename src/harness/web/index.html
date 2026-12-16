@@ -226,19 +226,39 @@
         add("error", "The window is not connected yet. Wait a second and send again.");
         return;
       }
-      input.value = "";
+      setStatus("Sending");
       try {
-        await bridge.send(text, document.getElementById("act").checked);
+        const result = await bridge.send(text, document.getElementById("act").checked);
+        if (result === "busy") {
+          setStatus("Still working on the previous request");
+          return;
+        }
+        input.value = "";
+        add("user", text);
       } catch (err) {
-        input.value = text;
         add("error", err && err.message ? err.message : String(err));
+        setStatus("Could not send");
       }
     });
     document.getElementById("mic").addEventListener("click", async () => {
-      await (await api()).speak();
+      const bridge = window.pywebview && window.pywebview.api;
+      if (!bridge || !bridge.speak) {
+        add("error", "The window is not connected yet.");
+        return;
+      }
+      setStatus("Starting the microphone");
+      try {
+        const result = await bridge.speak();
+        if (result === "busy") setStatus("Still working on the previous request");
+      } catch (err) {
+        add("error", err && err.message ? err.message : String(err));
+      }
     });
     document.getElementById("stop").addEventListener("click", async () => {
-      await (await api()).stop();
+      const bridge = window.pywebview && window.pywebview.api;
+      if (!bridge || !bridge.stop) return;
+      setStatus("Stopping");
+      try { await bridge.stop(); } catch (err) { add("error", err && err.message ? err.message : String(err)); }
     });
     document.getElementById("openSettings").addEventListener("click", () => dialog.showModal());
     document.getElementById("closeSettings").addEventListener("click", () => dialog.close());
