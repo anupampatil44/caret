@@ -39,6 +39,7 @@ def chat_turn(
     cancel = cancel or threading.Event()
     history: list[str] = []
     said: list[str] = []
+    errors = 0
     limit = min(max(max_steps, 1), 12)
     for _ in range(limit):
         if cancel.is_set():
@@ -62,8 +63,12 @@ def chat_turn(
             on_event(ChatEvent("say", say))
         verdict = guard(action, observation)
         if not verdict.ok:
+            errors += 1
+            history.append(f"{action.line()} -> refused: {verdict.reason}")
             on_event(ChatEvent("error", verdict.reason))
-            return ChatResult("refused", said)
+            if errors >= 2:
+                return ChatResult("refused", said)
+            continue
         if action.name in {"done", "fail", "noop"}:
             on_event(ChatEvent("done", action.message or say or action.name))
             return ChatResult(action.name, said)
@@ -84,8 +89,13 @@ def chat_turn(
         try:
             result = desktop.perform(action, observation)
         except HarnessError as exc:
+            errors += 1
+            history.append(f"{action.line()} -> failed: {exc}")
             on_event(ChatEvent("error", str(exc)))
-            return ChatResult("error", said)
+            if errors >= 2:
+                return ChatResult("error", said)
+            continue
+        errors = 0
         history.append(f"{action.line()} -> {result.replace(chr(10), ' ')}")
         on_event(ChatEvent("action", f"{action.line()} — {result}"))
     on_event(ChatEvent("done", f"Stopped after {limit} steps."))

@@ -70,6 +70,10 @@ def load_settings(provider: str | None = None, model: str | None = None) -> Sett
     return Settings(provider=chosen, model=chosen_model, api_key=api_key, base_url=base_url)
 
 
+def env_api_key(provider: str) -> str:
+    return _resolve_key(provider)
+
+
 def _resolve_key(provider: str) -> str:
     override = _clean(os.environ.get("CU_API_KEY"))
     if override:

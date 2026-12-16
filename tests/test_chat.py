@@ -2,8 +2,10 @@ import threading
 
 from harness.actions import parse_action
 from harness.chat import ChatSession, chat_turn, extract_reply
-from harness.errors import ProviderError
+from harness.errors import ActionError, ProviderError
 from harness.observe import Element, Observation
+from harness.routing import choose_window
+from harness.settings import Preferences, load_preferences, save_preferences, write_stored_key, read_stored_key
 
 
 class Scripted:
@@ -103,6 +105,73 @@ def test_session_keeps_the_conversation():
     session.send("now what", desk, provider, execute=True, on_event=lambda _event: None)
     assert session.lines[0] == "User: earlier"
     assert session.lines[-1].startswith("CU:")
+
+
+class FlakyDesktop(FakeDesktop):
+    def perform(self, action, observation):
+        self.performed.append(action.name)
+        if len(self.performed) == 1:
+            raise ActionError("that control moved")
+        return "ok"
+
+
+def test_a_failed_step_gets_another_try():
+    desk = FlakyDesktop()
+    provider = Scripted(
+        [
+            '{"say":"Trying the name field.","action":{"action":"set_value","id":2,"text":"Ada"}}',
+            '{"say":"Trying again.","action":{"action":"set_value","id":2,"text":"Ada"}}',
+            '{"say":"Set.","action":{"action":"done","message":"finished"}}',
+        ]
+    )
+    result = chat_turn("set the name", desk, provider, execute=True, on_event=lambda _event: None)
+    assert result.status == "done"
+    assert desk.performed == ["set_value", "set_value"]
+
+
+def test_request_names_the_window():
+    windows = [
+        Element(1, "Window", "Notes"),
+        type("W", (), {"pid": 4, "process": "Notepad.exe", "title": "Untitled - Notepad"})(),
+        type("W", (), {"pid": 9, "process": "CalculatorApp.exe", "title": "Calculator"})(),
+    ]
+    # Element is not a window. Use only the window stand-ins.
+    chosen = choose_window("add 2 and 2 in calculator", windows[1:], skip_pid=4)
+    assert chosen.title == "Calculator"
+
+
+def test_preferences_round_trip(tmp_path, monkeypatch):
+    monkeypatch.setattr("harness.settings.app_dir", lambda: tmp_path)
+    save_preferences(Preferences(provider="openai", model="gpt-test", onboarding_completed=True))
+    loaded = load_preferences()
+    assert loaded.provider == "openai"
+    assert loaded.model == "gpt-test"
+    write_stored_key("stored-key")
+    assert read_stored_key() == "stored-key"
+    assert "stored-key" not in (tmp_path / "settings.json").read_text(encoding="utf-8")
+
+
+def test_listen_stays_inside_the_app():
+    import sys
+
+    import pytest
+
+    from harness.voice import VoiceError, listen_once
+
+    if sys.platform != "win32":
+        pytest.skip("Windows SAPI only")
+    try:
+        listen_once(timeout=1.0)
+    except VoiceError:
+        return
+
+
+def test_voice_does_not_open_powershell():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("src", "harness", "voice.py").read_text(encoding="utf-8")
+    assert "subprocess" not in source
+    assert "powershell.exe" not in source.casefold()
 
 
 def test_highlight_action_parses():

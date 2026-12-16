@@ -1,4 +1,4 @@
-"""Chat window for driving other Windows apps."""
+"""Desktop shell. Settings, dictation, and chat stay in this window."""
 
 from __future__ import annotations
 
@@ -9,19 +9,25 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
+from harness.agent import probe_model
 from harness.chat import ChatEvent, ChatSession
-from harness.config import load_settings
+from harness.config import DEFAULT_MODELS, PROVIDERS
 from harness.execute import WindowsDesktop
 from harness.observe import Target, foreground_window, list_windows, other_window_lines
 from harness.providers import build_provider
+from harness.routing import choose_window
+from harness.settings import Preferences, has_credentials, load_preferences, runtime_settings, save_preferences, write_stored_key
 from harness.voice import listen_once
 
-BG = "#f6f3ec"
-INK = "#1d1a16"
-MUTED = "#6d675e"
+BG = "#f4f1ea"
+INK = "#1c1915"
+MUTED = "#6f685f"
+LINE = "#e4ddd2"
 ACCENT = "#0f6e56"
-USER = "#e7f2ee"
+ACCENT_DARK = "#0c5946"
+USER = "#e5f3ee"
 RING = "#e85d04"
+CARD = "#fffdf9"
 
 
 class Highlighter:
@@ -61,13 +67,16 @@ class ChatApp:
     def __init__(self, root: tk.Tk, start_poll: bool = True):
         self.root = root
         self.session = ChatSession()
+        self.prefs = load_preferences()
         self.cancel: threading.Event | None = None
         self.busy = False
+        self.listening = False
         self.followed: tuple[int, str] | None = None
         self.pinned: tuple[int, str] | None = None
-        self.windows: list[tuple[int, str]] = []
+        self.windows: list = []
         self._last_escape = 0.0
         self._build()
+        self._show_setup(not has_credentials())
         if start_poll:
             self.root.after(400, self._poll)
 
@@ -75,77 +84,214 @@ class ChatApp:
         root = self.root
         root.title("CU")
         root.configure(bg=BG)
-        root.minsize(380, 520)
+        root.minsize(420, 560)
         screen_w = root.winfo_screenwidth()
-        root.geometry(f"420x640+{max(screen_w - 460, 20)}+40")
+        root.geometry(f"440x680+{max(screen_w - 480, 20)}+36")
         root.protocol("WM_DELETE_WINDOW", root.destroy)
 
-        bar = tk.Frame(root, bg=BG)
-        bar.pack(fill="x", padx=12, pady=(12, 4))
-        tk.Label(bar, text="CU", bg=BG, fg=INK, font=("Segoe UI", 14, "bold")).pack(side="left")
-        self.ontop = tk.BooleanVar(value=True)
-        self.do_it = tk.BooleanVar(value=True)
-        self.see_desktop = tk.BooleanVar(value=True)
-        tk.Checkbutton(
-            bar, text="On top", variable=self.ontop, command=self._apply_ontop, bg=BG, fg=INK, selectcolor=BG
-        ).pack(side="right")
+        header = tk.Frame(root, bg=BG)
+        header.pack(fill="x", padx=16, pady=(14, 6))
+        tk.Label(header, text="CU", bg=BG, fg=INK, font=("Segoe UI", 18, "bold")).pack(side="left")
+        tk.Label(header, text="drives the app you name", bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(
+            side="left", padx=(8, 0), pady=(6, 0)
+        )
+        self.settings_button = tk.Button(
+            header, text="Settings", command=self._open_settings, relief="flat", bg=BG, fg=ACCENT, font=("Segoe UI", 9)
+        )
+        self.settings_button.pack(side="right")
+
+        self.body = tk.Frame(root, bg=BG)
+        self.body.pack(fill="both", expand=True)
+        self._build_setup()
+        self._build_chat()
         self._apply_ontop()
 
-        target_row = tk.Frame(root, bg=BG)
-        target_row.pack(fill="x", padx=12, pady=4)
+    def _build_setup(self) -> None:
+        self.setup = tk.Frame(self.body, bg=BG)
+        card = tk.Frame(self.setup, bg=CARD, highlightbackground=LINE, highlightthickness=1)
+        card.pack(fill="both", expand=True, padx=16, pady=8)
+        tk.Label(card, text="Connect a model", bg=CARD, fg=INK, font=("Segoe UI", 14, "bold")).pack(
+            anchor="w", padx=16, pady=(16, 4)
+        )
+        tk.Label(
+            card,
+            text="The key stays in your Windows profile. It is not saved in the repository.",
+            bg=CARD,
+            fg=MUTED,
+            font=("Segoe UI", 9),
+            wraplength=360,
+            justify="left",
+        ).pack(anchor="w", padx=16, pady=(0, 12))
+        self.provider_var = tk.StringVar(value=self.prefs.provider)
+        self.model_var = tk.StringVar(value=self.prefs.model)
+        self.base_var = tk.StringVar(value=self.prefs.base_url)
+        self.key_var = tk.StringVar()
+        self._field(card, "Provider", self._provider_box(card))
+        self._field(card, "Model", self._entry(card, self.model_var))
+        self._field(card, "API key", self._entry(card, self.key_var, secret=True))
+        self._field(card, "Server URL", self._entry(card, self.base_var))
+        actions = tk.Frame(card, bg=CARD)
+        actions.pack(fill="x", padx=16, pady=16)
+        tk.Button(actions, text="Check", command=self._check_connection, relief="flat", bg=LINE, fg=INK, padx=12).pack(
+            side="left"
+        )
+        tk.Button(
+            actions, text="Save", command=self._save_settings, relief="flat", bg=ACCENT, fg="white", padx=14
+        ).pack(side="left", padx=(8, 0))
+        self.setup_status = tk.Label(card, text="", bg=CARD, fg=MUTED, font=("Segoe UI", 9), wraplength=360, justify="left")
+        self.setup_status.pack(anchor="w", padx=16, pady=(0, 16))
+
+    def _build_chat(self) -> None:
+        self.chat = tk.Frame(self.body, bg=BG)
+        target_row = tk.Frame(self.chat, bg=BG)
+        target_row.pack(fill="x", padx=16, pady=(0, 6))
         tk.Label(target_row, text="Window", bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(side="left")
         self.target = ttk.Combobox(target_row, state="readonly")
         self.target.pack(side="left", fill="x", expand=True, padx=(8, 0))
         self.target.bind("<<ComboboxSelected>>", self._pin_selected)
         self._set_targets(["App in front"])
 
-        options = tk.Frame(root, bg=BG)
-        options.pack(fill="x", padx=12)
-        tk.Checkbutton(options, text="Do it", variable=self.do_it, bg=BG, fg=INK, selectcolor=BG).pack(side="left")
+        options = tk.Frame(self.chat, bg=BG)
+        options.pack(fill="x", padx=16)
+        self.do_it = tk.BooleanVar(value=self.prefs.act)
+        self.ontop = tk.BooleanVar(value=self.prefs.on_top)
         tk.Checkbutton(
-            options,
-            text="See other window titles",
-            variable=self.see_desktop,
-            bg=BG,
-            fg=INK,
-            selectcolor=BG,
+            options, text="Do it", variable=self.do_it, command=self._save_toggles, bg=BG, fg=INK, selectcolor=BG
+        ).pack(side="left")
+        tk.Checkbutton(
+            options, text="On top", variable=self.ontop, command=self._save_toggles, bg=BG, fg=INK, selectcolor=BG
         ).pack(side="left", padx=(12, 0))
 
         self.transcript = tk.Text(
-            root,
-            wrap="word",
-            bg="white",
-            fg=INK,
-            font=("Segoe UI", 10),
-            relief="flat",
-            padx=10,
-            pady=10,
-            state="disabled",
+            self.chat, wrap="word", bg=CARD, fg=INK, font=("Segoe UI", 10), relief="flat", padx=12, pady=10, state="disabled"
         )
-        self.transcript.pack(fill="both", expand=True, padx=12, pady=8)
-        self.transcript.tag_configure("user", background=USER, spacing1=6, spacing3=6, lmargin1=8, lmargin2=8)
-        self.transcript.tag_configure("cu", spacing1=6, spacing3=2)
+        self.transcript.pack(fill="both", expand=True, padx=16, pady=8)
+        self.transcript.tag_configure("user", background=USER, spacing1=8, spacing3=6, lmargin1=8, lmargin2=8)
+        self.transcript.tag_configure("cu", spacing1=8, spacing3=2)
         self.transcript.tag_configure("meta", foreground=MUTED, font=("Segoe UI", 9))
-        self._write("cu", "Tell me what to do in another app. I'll ring the control, then act if Do it is on.")
-        self._write("meta", "Stop cancels the next step. Press Escape twice to stop.")
+        self._write("cu", "Name the app and the change. I'll find the window, ring the control, and do it.")
+        self._write("meta", "Mic listens in this window. Stop, or Escape twice, cancels it.")
 
-        composer = tk.Frame(root, bg=BG)
-        composer.pack(fill="x", padx=12, pady=(0, 8))
-        self.entry = tk.Entry(composer, font=("Segoe UI", 11), relief="flat")
-        self.entry.pack(side="left", fill="x", expand=True, ipady=6)
+        composer = tk.Frame(self.chat, bg=BG)
+        composer.pack(fill="x", padx=16, pady=(0, 6))
+        self.entry = tk.Entry(composer, font=("Segoe UI", 11), relief="flat", bg=CARD)
+        self.entry.pack(side="left", fill="x", expand=True, ipady=7)
         self.entry.bind("<Return>", lambda _event: self.send())
         self.entry.bind("<Escape>", self._escape)
-        root.bind("<Escape>", self._escape)
-        for label, command in (("Send", self.send), ("Speak", self.speak), ("Stop", self.stop)):
-            tk.Button(composer, text=label, command=command, relief="flat", bg=ACCENT, fg="white", padx=8).pack(
-                side="left", padx=(6, 0)
-            )
+        self.root.bind("<Escape>", self._escape)
+        self._button(composer, "Send", self.send, ACCENT, "white")
+        self.speak_button = tk.Button(
+            composer,
+            text="Mic",
+            command=self.speak,
+            relief="flat",
+            bg=ACCENT_DARK,
+            fg="white",
+            padx=10,
+            font=("Segoe UI", 9),
+        )
+        self.speak_button.pack(side="left", padx=(8, 0))
+        self._button(composer, "Stop", self.stop, LINE, INK)
 
-        self.status = tk.Label(root, text="Ready", anchor="w", bg=BG, fg=MUTED, font=("Segoe UI", 9))
-        self.status.pack(fill="x", padx=12, pady=(0, 10))
+        self.status = tk.Label(self.chat, text="Ready", anchor="w", bg=BG, fg=MUTED, font=("Segoe UI", 9))
+        self.status.pack(fill="x", padx=16, pady=(0, 12))
+
+    def _provider_box(self, parent: tk.Widget) -> ttk.Combobox:
+        box = ttk.Combobox(parent, textvariable=self.provider_var, values=PROVIDERS, state="readonly")
+        box.bind("<<ComboboxSelected>>", self._provider_changed)
+        return box
+
+    def _provider_changed(self, _event=None) -> None:
+        provider = self.provider_var.get()
+        current = self.model_var.get().strip()
+        if not current or current in DEFAULT_MODELS.values():
+            self.model_var.set(DEFAULT_MODELS.get(provider, ""))
+
+    def _entry(self, parent: tk.Widget, variable: tk.StringVar, secret: bool = False) -> tk.Entry:
+        return tk.Entry(parent, textvariable=variable, show="•" if secret else "", relief="flat", bg="#f7f4ee")
+
+    def _field(self, parent: tk.Frame, label: str, widget: tk.Widget) -> None:
+        tk.Label(parent, text=label, bg=CARD, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", padx=16)
+        widget.pack(fill="x", padx=16, pady=(2, 8), ipady=4)
+
+    def _button(self, parent: tk.Frame, text: str, command, bg: str, fg: str) -> None:
+        tk.Button(parent, text=text, command=command, relief="flat", bg=bg, fg=fg, padx=10, font=("Segoe UI", 9)).pack(
+            side="left", padx=(8, 0)
+        )
+
+    def _show_setup(self, show: bool) -> None:
+        self.chat.pack_forget()
+        self.setup.pack_forget()
+        if show:
+            self.setup.pack(fill="both", expand=True)
+        else:
+            self.chat.pack(fill="both", expand=True)
+            self.entry.focus_set()
+
+    def _open_settings(self) -> None:
+        self.prefs = load_preferences()
+        self.provider_var.set(self.prefs.provider)
+        self.model_var.set(self.prefs.model)
+        self.base_var.set(self.prefs.base_url)
+        self.key_var.set("")
+        self.setup_status.configure(text="Leave the key blank to keep the saved one.")
+        self._show_setup(True)
+
+    def _collect_prefs(self) -> Preferences:
+        provider = self.provider_var.get().strip().casefold() or "gemini"
+        model = self.model_var.get().strip() or DEFAULT_MODELS.get(provider, "")
+        return Preferences(
+            provider=provider,
+            model=model,
+            base_url=self.base_var.get().strip(),
+            act=bool(self.do_it.get()) if hasattr(self, "do_it") else self.prefs.act,
+            on_top=bool(self.ontop.get()) if hasattr(self, "ontop") else self.prefs.on_top,
+            onboarding_completed=True,
+        )
+
+    def _save_settings(self) -> None:
+        prefs = self._collect_prefs()
+        key = self.key_var.get().strip()
+        if key:
+            write_stored_key(key)
+        elif not has_credentials():
+            self.setup_status.configure(text="Add an API key first.")
+            return
+        save_preferences(prefs)
+        self.prefs = prefs
+        self.do_it.set(prefs.act)
+        self.ontop.set(prefs.on_top)
+        self._apply_ontop()
+        self._show_setup(False)
+        self._set_status(f"Saved {prefs.provider}")
+
+    def _check_connection(self) -> None:
+        prefs = self._collect_prefs()
+        key = self.key_var.get().strip()
+        if key:
+            write_stored_key(key)
+        save_preferences(prefs)
+        self.setup_status.configure(text="Checking the model...")
+
+        def work() -> None:
+            try:
+                settings = runtime_settings()
+                elapsed = probe_model(build_provider(settings))
+                text = f"Connected to {settings.model} in {elapsed:.1f}s."
+            except Exception as exc:
+                text = str(exc)
+            self.root.after(0, lambda message=text: self.setup_status.configure(text=message))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _save_toggles(self) -> None:
+        self.prefs.act = bool(self.do_it.get())
+        self.prefs.on_top = bool(self.ontop.get())
+        save_preferences(self.prefs)
+        self._apply_ontop()
 
     def _apply_ontop(self) -> None:
-        self.root.attributes("-topmost", bool(self.ontop.get()))
+        self.root.attributes("-topmost", bool(self.prefs.on_top if not hasattr(self, "ontop") else self.ontop.get()))
 
     def _set_targets(self, labels: list[str]) -> None:
         current = self.target.get()
@@ -160,9 +306,9 @@ class ChatApp:
         if label == "App in front":
             self.pinned = None
             return
-        for pid, title in self.windows:
-            if _label(pid, title) == label:
-                self.pinned = (pid, title)
+        for info in self.windows:
+            if _label(info) == label:
+                self.pinned = (info.pid, info.title)
                 return
 
     def _poll(self) -> None:
@@ -173,54 +319,57 @@ class ChatApp:
         self.root.after(1200, self._poll)
 
     def _refresh_windows(self) -> None:
-        found = []
-        labels = ["App in front"]
         me = os.getpid()
-        for info in list_windows():
-            if info.pid == me:
-                continue
-            found.append((info.pid, info.title))
-            labels.append(_label(info.pid, info.title))
+        found = [info for info in list_windows() if info.pid != me]
         self.windows = found
-        self._set_targets(labels)
-        if self.pinned is None:
+        self._set_targets(["App in front"] + [_label(info) for info in found])
+        if self.pinned is None and not self.busy:
             try:
                 front = foreground_window()
             except Exception:
                 front = None
             if front is not None and front.pid != me:
                 self.followed = (front.pid, front.title)
-                self.status.configure(text=f"Following {front.title}")
+                if not self.listening:
+                    self._set_status(f"Following {front.title}")
 
     def send(self) -> None:
         text = self.entry.get().strip()
         if not text or self.busy:
             return
-        target = self._target()
+        target, note = self._target_for(text)
         if target is None:
-            self._write("meta", "Click the app you want first, or pick a window.")
+            self._write("meta", "Click the app you want, or name it in the message.")
             return
         self.entry.delete(0, "end")
         self._write("user", text)
+        if note:
+            self._write("meta", note)
         self.busy = True
         self.cancel = threading.Event()
-        self.status.configure(text="Working")
+        self._set_status("Working")
         threading.Thread(
             target=self._run_turn,
-            args=(text, target, bool(self.do_it.get()), bool(self.see_desktop.get())),
+            args=(text, target, bool(self.do_it.get())),
             daemon=True,
         ).start()
 
     def speak(self) -> None:
         if self.busy:
             return
-        self.status.configure(text="Listening")
+        self.busy = True
+        self.listening = True
+        self.cancel = threading.Event()
+        self.speak_button.configure(text="Listening")
+        self.entry.delete(0, "end")
+        self.entry.insert(0, "Listening in this window…")
+        self.entry.configure(state="disabled")
         threading.Thread(target=self._listen, daemon=True).start()
 
     def stop(self) -> None:
         if self.cancel is not None:
             self.cancel.set()
-        self.status.configure(text="Stopping")
+        self._set_status("Stopping")
 
     def _escape(self, _event=None) -> None:
         now = time.monotonic()
@@ -230,31 +379,40 @@ class ChatApp:
 
     def _listen(self) -> None:
         try:
-            heard = listen_once()
+            heard = listen_once(cancel=self.cancel)
         except Exception as exc:
             message = str(exc)
-            self.root.after(0, lambda: self.status.configure(text=message))
+            self.root.after(0, lambda note=message: self._listen_failed(note))
             return
-        self.root.after(0, lambda: self._submit_heard(heard))
+        self.root.after(0, lambda text=heard: self._submit_heard(text))
+
+    def _listen_failed(self, message: str) -> None:
+        self._reset_mic()
+        self._set_status(message)
 
     def _submit_heard(self, heard: str) -> None:
-        self.entry.delete(0, "end")
+        self._reset_mic()
         self.entry.insert(0, heard)
         self.send()
 
-    def _run_turn(self, text: str, target: Target, execute: bool, see_desktop: bool) -> None:
+    def _reset_mic(self) -> None:
+        self.listening = False
+        self.busy = False
+        self.speak_button.configure(text="Mic")
+        self.entry.configure(state="normal")
+        self.entry.delete(0, "end")
+
+    def _run_turn(self, text: str, target: Target, execute: bool) -> None:
         try:
-            settings = load_settings()
+            settings = runtime_settings()
             provider = build_provider(settings)
             desktop = WindowsDesktop(target)
 
             def others() -> list[str]:
-                if not see_desktop:
-                    return []
                 return other_window_lines(desktop.target.pid)
 
             def on_event(event: ChatEvent) -> None:
-                self.root.after(0, lambda: self._show(event))
+                self.root.after(0, lambda item=event: self._show(item))
 
             self.session.send(
                 text,
@@ -267,20 +425,23 @@ class ChatApp:
             )
         except Exception as exc:
             message = str(exc)
-            self.root.after(0, lambda: self._write("meta", message))
+            self.root.after(0, lambda note=message: self._write("meta", note))
         finally:
             self.root.after(0, self._idle)
 
-    def _target(self) -> Target | None:
+    def _target_for(self, text: str) -> tuple[Target | None, str]:
         if self.pinned is not None:
             pid, title = self.pinned
-            return Target(pid=pid, title=title)
+            return Target(pid=pid, title=title), ""
+        match = choose_window(text, self.windows or _safe_windows(), skip_pid=os.getpid())
+        if match is not None:
+            return Target(pid=match.pid, title=match.title), f"Using {match.title}"
         if self.followed is None:
             self._refresh_windows()
         if self.followed is None:
-            return None
+            return None, ""
         pid, title = self.followed
-        return Target(pid=pid, title=title)
+        return Target(pid=pid, title=title), ""
 
     def _show(self, event: ChatEvent) -> None:
         if event.kind == "say":
@@ -291,15 +452,19 @@ class ChatApp:
             self.highlighter.flash(event.rect)
         elif event.kind == "error":
             self._write("meta", event.text)
-        elif event.kind == "status" and event.text:
-            self.status.configure(text=event.text)
+        elif event.kind == "status" and event.text and not self.listening:
+            self._set_status(event.text)
         elif event.kind == "done":
-            self.status.configure(text=event.text or "Ready")
+            self._set_status(event.text or "Ready")
 
     def _idle(self) -> None:
         self.busy = False
+        self.listening = False
         if self.status.cget("text") in {"Working", "Stopping", "Reading the window"}:
-            self.status.configure(text="Ready")
+            self._set_status("Ready")
+
+    def _set_status(self, text: str) -> None:
+        self.status.configure(text=text)
 
     def _write(self, tag: str, text: str) -> None:
         self.transcript.configure(state="normal")
@@ -315,9 +480,17 @@ class ChatApp:
         return self._highlighter
 
 
-def _label(pid: int, title: str) -> str:
-    shown = title if len(title) <= 60 else title[:57] + "..."
-    return f"{shown}  ({pid})"
+def _label(info) -> str:
+    title = info.title if len(info.title) <= 48 else info.title[:45] + "..."
+    process = info.process or "app"
+    return f"{title}  ·  {process}"
+
+
+def _safe_windows():
+    try:
+        return [info for info in list_windows() if info.pid != os.getpid()]
+    except Exception:
+        return []
 
 
 def main(argv: list[str] | None = None) -> int:

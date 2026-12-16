@@ -18,7 +18,11 @@ Or, after the install above, `python -m harness.app`.
 
 The window stays on top. Leave **Do it** on to act, or turn it off to only talk and ring controls. **App in front** follows the last app that was not CU itself, so the chat does not type into its own box. You can also pin a window from the list.
 
-**Speak** uses Windows dictation and then sends that sentence. A microphone has to be available.
+**Mic** listens with this app's own microphone handle. The words show up in the message box. No second voice app and no console.
+
+The first launch asks for a provider and an API key. That key is stored in `%APPDATA%\CU`, not in the git checkout, so a fork does not need a committed secret. An existing `.env` is still picked up.
+
+The layout follows the same split as [FluidVoice](https://github.com/altic-dev/FluidVoice): a desktop shell, a settings store, and a voice engine that stays in-process. The Windows piece that FluidVoice does not cover is here: the accessibility-tree action loop.
 
 `python -m harness.sample_window` opens a practice window named `CU Harness Target`.
 

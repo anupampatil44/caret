@@ -53,6 +53,8 @@ The action object is one of:
 
 Rules:
 - say is what the person reads in the chat. Keep it concrete.
+- The window in front may be the wrong app. If the request names another listed window, focus_window before you click or type.
+- If a step fails, try a different control from the new table instead of repeating the same id.
 - Use only ids from the current table. Do not invent ids.
 - If they ask you to change something, say what you are doing and take one action. You will be called again with the result.
 - set_value replaces an Edit, Document, or ComboBox. type sends keystrokes to those roles.
