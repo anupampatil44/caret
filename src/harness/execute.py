@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import subprocess
 import time
 from ctypes import wintypes
+from pathlib import Path
 
 from harness.actions import Action, literal_sendkeys, to_sendkeys
+from harness.apps import InstalledApp, resolve_app
 from harness.errors import ActionError
 from harness.observe import Observation, Target, capture, list_windows, resolve_window, runtime_id, short_role, top_level
 from harness.routing import APP_CATALOG, canonical_app
@@ -65,18 +68,44 @@ class SessionDesktop:
 
 def launch_app(name: str):
     canonical = canonical_app(name)
-    if canonical is None:
-        raise ActionError(f"{name} is not an app Caret can open")
-    subprocess.Popen([APP_CATALOG[canonical]])
+    if canonical is not None:
+        subprocess.Popen([APP_CATALOG[canonical]])
+        return _wait_for_window(canonical, canonical == "calculator")
+    app = resolve_app(name)
+    if app is None:
+        raise ActionError(f"No installed app matches {name}.")
+    _start_installed(app)
+    return _wait_for_window(app.name, False)
+
+
+def _start_installed(app: InstalledApp) -> None:
+    target = app.target
+    if target.casefold().endswith(".exe") and Path(target).is_file():
+        subprocess.Popen([target])
+        return
+    os.startfile(target)  # Start menu shortcut, including Store apps
+
+
+def _wait_for_window(name: str, calculator: bool):
+    generic = {"microsoft", "windows", "desktop", "application"}
+    needles = [
+        part
+        for part in name.casefold().replace(".exe", "").split()
+        if len(part) >= 4 and part not in generic
+    ]
+    if not needles:
+        needles = [name.casefold()]
     deadline = time.time() + 8
     while time.time() < deadline:
         for info in list_windows():
             title = info.title.casefold()
             process = info.process.casefold()
-            if canonical in title or canonical in process or (canonical == "calculator" and "calc" in process):
+            if any(needle in title or needle in process for needle in needles):
+                return info
+            if calculator and "calc" in process:
                 return info
         time.sleep(0.25)
-    raise ActionError(f"Opened {canonical}, but its window did not appear.")
+    raise ActionError(f"Opened {name}, but its window did not appear.")
 
 
 def perform(action: Action, observation: Observation) -> str:

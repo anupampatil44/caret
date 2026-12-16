@@ -11,7 +11,8 @@ from pathlib import Path
 from harness.agent import probe_model
 from harness.chat import ChatEvent, ChatSession
 from harness.config import DEFAULT_MODELS, PROVIDERS
-from harness.execute import SessionDesktop
+from harness.apps import app_from_request
+from harness.execute import SessionDesktop, launch_app
 from harness.observe import Target, list_windows
 from harness.providers import build_provider
 from harness.routing import choose_window
@@ -126,6 +127,18 @@ class DesktopApi:
             if match is not None:
                 target = Target(pid=match.pid, title=match.title, process=match.process)
                 self._push({"type": "meta", "text": f"Working in {match.title}"})
+            else:
+                installed = app_from_request(text)
+                if installed is not None and act:
+                    try:
+                        info = launch_app(installed.name)
+                    except Exception as exc:
+                        self._push({"type": "error", "text": str(exc)})
+                    else:
+                        target = Target(pid=info.pid, title=info.title, process=info.process)
+                        self._push({"type": "meta", "text": f"Opened {installed.name}"})
+                elif installed is not None:
+                    self._push({"type": "meta", "text": f"Would open {installed.name}"})
             settings = runtime_settings()
             provider = build_provider(settings)
             desktop = SessionDesktop(target, os.getpid())
@@ -210,9 +223,11 @@ def main(argv: list[str] | None = None) -> int:
         "Caret",
         url=page.as_uri(),
         js_api=api,
-        width=460,
+        width=520,
         height=760,
-        min_size=(400, 560),
+        x=48,
+        y=48,
+        min_size=(400, 640),
         background_color="#1F1E1D",
         on_top=load_preferences().on_top,
     )

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from harness.actions import TYPABLE, Action, looks_secret
 from harness.observe import Observation
+from harness.apps import resolve_app
 from harness.routing import canonical_app
 
 
@@ -15,9 +16,10 @@ class GuardResult:
 
 def guard(action: Action, observation: Observation) -> GuardResult:
     if action.name == "open_app":
-        if canonical_app(action.title or ""):
+        title = action.title or ""
+        if canonical_app(title) or resolve_app(title):
             return GuardResult(True)
-        return GuardResult(False, "that app cannot be launched from here")
+        return GuardResult(False, "that app is not installed, or it is a shell Caret will not open")
     if action.name in {"done", "fail", "noop", "press", "focus_window"}:
         return GuardResult(True)
     if action.id is None:

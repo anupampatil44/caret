@@ -47,8 +47,9 @@ The result is `dist\Caret\Caret.exe`. Copy nothing secret into that folder. On a
 | `src/harness/app.py` | WebView2 window and the bridge into the Python loop |
 | `src/harness/web/index.html` | Dark chat screen |
 | `src/harness/chat.py` | One request, several steps, retry after a miss |
-| `src/harness/routing.py` | Match a sentence to an open app, or to an app Caret may launch |
-| `src/harness/execute.py` | Click, type, and open an allowlisted app |
+| `src/harness/routing.py` | Match a sentence to an open window |
+| `src/harness/apps.py` | Search the Start menu and installed programs |
+| `src/harness/execute.py` | Click, type, and open the matched app |
 | `src/harness/voice.py` | Microphone inside this process |
 | `src/harness/settings.py` | `%APPDATA%\Caret` preferences and key file |
 | `docs/guide.md` | Longer usage and safety notes |

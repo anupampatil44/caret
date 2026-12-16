@@ -54,7 +54,8 @@ The action object is one of:
 
 Rules:
 - say is what the person reads in the chat. Keep it concrete.
-- If no window is selected, the table is empty on purpose. Use open_app for Notepad, Calculator, Paint, Explorer, Terminal, Snipping Tool, or Task Manager, or focus_window when that app is already listed.
+- This is Windows. If no window is selected, the table is empty on purpose. Use open_app with the installed program's name, such as Outlook, Chrome, or Notepad. Caret searches the Start menu and installed programs. Use focus_window when that app is already listed.
+- Never open PowerShell, Command Prompt, or a script host. Never use the Windows key.
 - If the current window is the wrong app, focus_window before you click or type.
 - If a step fails, try a different control from the new table instead of repeating the same id.
 - Use only ids from the current table. Do not invent ids.
@@ -62,8 +63,8 @@ Rules:
 - set_value replaces an Edit, Document, or ComboBox. type sends keystrokes to those roles.
 - If they ask where something is or how to do it, explain in say and highlight that control.
 - When the request is finished, say the result and use done.
-- If another listed window is the right app, focus_window. Otherwise fail.
-- Never use the Windows key. Never type a password.
+- If another listed window is the right app, focus_window. If it is not open, open_app with its installed name.
+- Never type a password.
 """
 
 

@@ -4,6 +4,25 @@ from __future__ import annotations
 
 import re
 
+STOPWORDS = {
+    "caret",
+    "google",
+    "search",
+    "chrome",
+    "window",
+    "https",
+    "http",
+    "file",
+    "open",
+    "with",
+    "from",
+    "that",
+    "this",
+    "your",
+    "mail",
+    "email",
+}
+
 APP_CATALOG = {
     "notepad": "notepad.exe",
     "calculator": "calc.exe",
@@ -54,8 +73,10 @@ def choose_window(request: str, windows, skip_pid: int | None = None):
         if len(process) >= 3 and process in text:
             score = 50 + len(process)
         for token in re.findall(r"[a-z0-9]{4,}", title):
-            if token in text:
-                score = max(score, 20 + len(token))
+            if token in STOPWORDS or token not in text:
+                continue
+            if token in APP_CATALOG or token in _named_apps(text):
+                score = max(score, 40 + len(token))
         for app in named:
             if app in title or app in process or (app == "calculator" and "calc" in process):
                 score = max(score, 80 + len(app))

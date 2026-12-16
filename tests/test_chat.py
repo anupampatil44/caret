@@ -129,6 +129,13 @@ def test_a_failed_step_gets_another_try():
     assert desk.performed == ["set_value", "set_value"]
 
 
+def test_browser_tab_titled_caret_is_not_the_target():
+    windows = [
+        type("W", (), {"pid": 3, "process": "chrome.exe", "title": "caret - Google Search - Google Chrome"})(),
+    ]
+    assert choose_window("open my email", windows, skip_pid=1) is None
+
+
 def test_calc_alias_selects_calculator():
     windows = [
         type("W", (), {"pid": 4, "process": "Notepad.exe", "title": "Untitled - Notepad"})(),
@@ -147,14 +154,61 @@ def test_retired_lite_model_is_replaced(tmp_path, monkeypatch):
     assert load_preferences().model == "gemini-3.8-flash"
 
 
-def test_open_app_rejects_unknown_programs():
+def test_open_app_rejects_unknown_programs(monkeypatch):
+    from harness.apps import InstalledApp, resolve_app
     from harness.guard import guard
 
+    catalog = [
+        InstalledApp("Google Chrome", r"C:\Program Files\Google\Chrome\Application\chrome.exe", "uninstall"),
+        InstalledApp("Microsoft Outlook", r"C:\Outlook\OUTLOOK.EXE", "shortcut"),
+        InstalledApp("Windows PowerShell", r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", "shortcut"),
+        InstalledApp("Mail", r"C:\Mail\Mail.lnk", "shortcut"),
+    ]
+    monkeypatch.setattr("harness.guard.resolve_app", lambda query: resolve_app(query, catalog))
     desktop = Observation("Demo", "demo.exe", 1, [])
     allowed = guard(parse_action('{"action":"open_app","title":"Calculator"}'), desktop)
+    chrome = guard(parse_action('{"action":"open_app","title":"Chrome"}'), desktop)
     blocked = guard(parse_action('{"action":"open_app","title":"powershell"}'), desktop)
+    missing = guard(parse_action('{"action":"open_app","title":"Not A Real Program"}'), desktop)
     assert allowed.ok
+    assert chrome.ok
     assert not blocked.ok
+    assert not missing.ok
+
+
+def test_email_request_searches_installed_apps():
+    from harness.apps import InstalledApp, app_from_request
+
+    catalog = [
+        InstalledApp("Google Chrome", r"C:\chrome\chrome.exe", "uninstall"),
+        InstalledApp("Microsoft Outlook", r"C:\Outlook\OUTLOOK.EXE", "shortcut"),
+    ]
+    assert app_from_request("open my email", catalog).name == "Microsoft Outlook"
+    assert app_from_request("check my email", catalog).name == "Microsoft Outlook"
+    assert app_from_request("what's 12 times 4 on calc", catalog) is None
+
+
+def test_shortcut_and_exe_for_the_same_app_are_one_match():
+    from harness.apps import InstalledApp, resolve_app
+
+    catalog = [
+        InstalledApp("chrome", r"C:\chrome\chrome.exe", "app_path"),
+        InstalledApp("Google Chrome", r"C:\menu\Google Chrome.lnk", "shortcut"),
+    ]
+    hit = resolve_app("chrome", catalog)
+    assert hit is not None
+    assert "chrome" in hit.name.casefold()
+
+
+def test_shell_is_never_an_installed_match():
+    from harness.apps import InstalledApp, resolve_app
+
+    catalog = [
+        InstalledApp("Windows PowerShell", r"C:\Windows\System32\powershell.exe", "shortcut"),
+        InstalledApp("Command Prompt", r"C:\Windows\System32\cmd.exe", "app_path"),
+    ]
+    assert resolve_app("powershell", catalog) is None
+    assert resolve_app("command prompt", catalog) is None
 
 
 def test_request_names_the_window():

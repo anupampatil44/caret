@@ -21,14 +21,19 @@
       --success: 141 192 127;
     }
     * { box-sizing: border-box; }
-    html, body { height: 100%; margin: 0; }
+    html, body {
+      width: 100%; height: 100%; margin: 0; overflow: hidden;
+    }
     body {
       font-family: Inter, "Segoe UI", system-ui, sans-serif;
       background: rgb(var(--ink-950));
       color: rgb(var(--ink-50));
       -webkit-font-smoothing: antialiased;
     }
-    #app { height: 100%; display: flex; flex-direction: column; }
+    #app {
+      width: 100vw; height: 100vh; max-width: 100vw;
+      display: flex; flex-direction: column; overflow: hidden; min-width: 0;
+    }
     header {
       display: flex; align-items: center; gap: 10px;
       padding: 16px 18px 10px;
@@ -47,12 +52,16 @@
     }
     .ghost:hover { background: rgb(var(--ink-800)); }
     #log {
-      flex: 1; overflow: auto; padding: 8px 18px 12px;
+      flex: 1 1 auto; min-height: 0; min-width: 0; width: 100%;
+      overflow: auto; padding: 8px 18px 12px;
       display: flex; flex-direction: column; gap: 10px;
     }
-    .msg { max-width: 92%; line-height: 1.45; }
+    .msg {
+      max-width: 100%; min-width: 0; white-space: pre-wrap;
+      overflow-wrap: anywhere; word-break: break-word; line-height: 1.45;
+    }
     .msg.user {
-      align-self: flex-end; background: rgb(var(--ink-800));
+      align-self: flex-end; max-width: 85%; background: rgb(var(--ink-800));
       border-radius: 14px 14px 4px 14px; padding: 10px 12px;
     }
     .msg.caret { align-self: flex-start; }
@@ -66,17 +75,19 @@
     #listen.show { display: flex; }
     #listen strong { color: rgb(var(--primary-500)); }
     .composer {
-      display: grid; grid-template-columns: 1fr auto auto auto;
-      gap: 8px; padding: 12px 18px 16px; align-items: end;
+      flex: 0 0 auto; display: grid; grid-template-columns: 1fr auto auto auto;
+      gap: 8px; padding: 12px 18px 8px; align-items: end;
+      border-top: 2px solid rgb(var(--primary-500));
+      background: rgb(var(--ink-900));
     }
     textarea {
-      grid-column: 1 / -1; resize: none; min-height: 52px; max-height: 120px;
-      border-radius: 12px; border: 1px solid rgb(var(--ink-700));
-      background: rgb(var(--ink-900)); color: rgb(var(--ink-50));
+      grid-column: 1 / -1; width: 100%; resize: none; min-height: 64px; max-height: 120px;
+      border-radius: 12px; border: 1px solid rgb(var(--primary-500));
+      background: rgb(var(--ink-950)); color: rgb(var(--ink-50));
       padding: 12px; font: inherit;
     }
     textarea:focus { outline: none; box-shadow: 0 0 0 2px rgb(var(--primary-500) / 0.35); }
-    .toggle { grid-column: 1; font-size: 13px; color: rgb(var(--ink-300)); display: flex; gap: 8px; align-items: center; }
+    .toggle { grid-column: 1; font-size: 13px; color: rgb(var(--ink-300)); display: flex; gap: 8px; align-items: center; white-space: nowrap; }
     button.primary { background: rgb(var(--primary-600)); color: white; padding: 8px 14px; }
     button.primary:hover { background: rgb(var(--primary-500)); }
     button.quiet { background: rgb(var(--ink-800)); color: rgb(var(--ink-50)); padding: 8px 12px; }
@@ -210,8 +221,18 @@
       event.preventDefault();
       const text = input.value.trim();
       if (!text) return;
+      const bridge = window.pywebview && window.pywebview.api;
+      if (!bridge || !bridge.send) {
+        add("error", "The window is not connected yet. Wait a second and send again.");
+        return;
+      }
       input.value = "";
-      await (await api()).send(text, document.getElementById("act").checked);
+      try {
+        await bridge.send(text, document.getElementById("act").checked);
+      } catch (err) {
+        input.value = text;
+        add("error", err && err.message ? err.message : String(err));
+      }
     });
     document.getElementById("mic").addEventListener("click", async () => {
       await (await api()).speak();
