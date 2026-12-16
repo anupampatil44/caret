@@ -10,5 +10,7 @@ if (-not (Test-Path $python)) {
     --hidden-import google.genai `
     --hidden-import openai `
     --hidden-import anthropic `
+    --hidden-import webview `
+    --add-data "src/harness/web;harness/web" `
     src/harness/app.py
 Write-Host "Built dist\Caret\Caret.exe"

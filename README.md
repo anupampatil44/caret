@@ -1,6 +1,6 @@
 # Caret
 
-Caret is a Windows desktop app that drives other apps from a chat window. You name the app and the change. Caret finds that window, or opens it, rings the control, and does the work.
+Caret is a Windows desktop app that drives other apps from a chat window. The window is WebView2, the same host [AIComputerUseGUI](https://github.com/jpunmd/AIComputerUseGUI) and other Tauri computer-use apps use on Windows. The dark palette is taken from that project's theme. The microphone bar follows [FluidVoice](https://github.com/altic-dev/FluidVoice): recording state stays in the window. There is no tkinter UI.
 
 The name comes from the text cursor: the mark that shows where the next action lands.
 
@@ -44,7 +44,8 @@ The result is `dist\Caret\Caret.exe`. Copy nothing secret into that folder. On a
 
 | Path | Role |
 | --- | --- |
-| `src/harness/app.py` | Dark desktop shell |
+| `src/harness/app.py` | WebView2 window and the bridge into the Python loop |
+| `src/harness/web/index.html` | Dark chat screen |
 | `src/harness/chat.py` | One request, several steps, retry after a miss |
 | `src/harness/routing.py` | Match a sentence to an open app, or to an app Caret may launch |
 | `src/harness/execute.py` | Click, type, and open an allowlisted app |

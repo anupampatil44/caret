@@ -194,6 +194,13 @@ def test_listen_stays_inside_the_app():
         return
 
 
+def test_session_desktop_exposes_its_target():
+    from harness.execute import SessionDesktop
+
+    desktop = SessionDesktop(None, 5)
+    assert desktop.target.pid is None
+
+
 def test_voice_does_not_open_powershell():
     from pathlib import Path
 

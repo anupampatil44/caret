@@ -41,7 +41,8 @@ class SessionDesktop:
 
     def __init__(self, target: Target | None, avoid_pid: int):
         self.avoid_pid = avoid_pid
-        self.desktop = WindowsDesktop(target) if target is not None and target.pid else None
+        self.target = target if target is not None and target.pid else Target()
+        self.desktop = WindowsDesktop(self.target) if self.target.pid else None
 
     def capture(self) -> Observation:
         if self.desktop is None:
@@ -58,6 +59,7 @@ class SessionDesktop:
                 raise ActionError("Name the app to open, or say which open window to use.")
             self.desktop = WindowsDesktop(Target())
         result = self.desktop.perform(action, observation)
+        self.target = self.desktop.target
         return result
 
 
