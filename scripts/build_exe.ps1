@@ -15,4 +15,12 @@ if (-not (Test-Path $python)) {
     --hidden-import clr_loader `
     --add-data "src/harness/web;harness/web" `
     src/harness/app.py
+if ($LASTEXITCODE -ne 0) {
+    throw "PyInstaller failed with exit code $LASTEXITCODE. dist\Caret was not replaced."
+}
+$html = Join-Path (Get-Location) "dist\Caret\_internal\harness\web\index.html"
+$built = Get-Content $html -Raw
+if ($built -notmatch "Ask Caret") {
+    throw "The new window was not packaged. dist\Caret still has the old screen."
+}
 Write-Host "Built dist\Caret\Caret.exe"
