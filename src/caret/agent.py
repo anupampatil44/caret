@@ -105,6 +105,7 @@ class Task:
         self.in_app = self.typed = self.guess = self.settled = self.replaced = self.from_web = self.unasked = False
         self.asked = 0
         self.original = self.own = " ".join(self.request.split())  # `own` grows with the user's answers
+        self.unknown = self.described = ""  # the name Caret looked up, and that name with the user's description of it
         self.lesson: tuple[str, str] | None = None  # something worth remembering, and the app it means
         self.waited, answer = 0.0, self.ask
 
@@ -168,17 +169,21 @@ class Task:
             return self._in_their_words(error.answer, str(error), error, unclear, {})
         lost = bool(error.words and not error.name)  # inside an app, where only the user can help
         online, found, question, answers = self.web_help in lookup.SERVICES, [], str(error) if lost else "", []
-        words = error.words if online and lost else lookup.sendable(error.words, self.original) if online and error.name and not self._is_file(error.words) else ""
-        if words and not lost and not (found := self._look_up(error, words)):
-            question = f"I couldn't find out what “{words}” is. What did you mean?"
-        self.from_web = bool(found)
+        words = error.words if online and lost else lookup.sendable(error.words, self.described or self.original) if online and error.name and not self._is_file(error.words) else ""
+        if not lost and words == self.unknown:  # looked up already
+            words = ""
+        if words and not lost:
+            self.unknown = self.unknown or words
+            if not (found := self._look_up(error, words)):
+                question = f"I couldn't find out what “{words}” is. What did you mean?"
+        self.from_web = self.from_web or bool(found)
         if not question:
             try:
                 question, answers = planner.clarify(self.models.write(), self.request, apps.allowed_names(), found)
             except planner.ModelError:
                 pass
             self._check()
-            question, answers = good_question(question, words if found else ""), good_answers(self.request, answers, found)
+            question, answers = good_question(question, self.unknown if found else ""), good_answers(self.request, answers, found)
         # Without a name to look up, it may be about the window the user was in.
         here = [(self.request, f"It's something in {app_name(self.window)}")] if self.window and not error.words else []
         offered = dict([*((answer, answer[0].upper() + answer[1:]) for answer in answers), *here, *([("browser", "Search in my browser")] if words else [])])
@@ -225,17 +230,26 @@ class Task:
             return self._instead_do(text)
         if not any(value.casefold().startswith(f"search {text.casefold()} ") for value in offered) and (opening := opening_with(unclear, text)):
             return self._instead_do(opening)
-        fitting = [value for value, label in offered.items() if fits(text, label)]
+        # Part of a suggested web search isn't enough to open the browser, unless it's the whole name they are giving.
+        whole = self.from_web and error.words.casefold() in text.casefold()
+        fitting = [value for value, label in offered.items() if fits(text, label) and (whole or not error.name or not value.startswith("search "))]
         if len(fitting) == 1 or (fitting and self.from_web):  # answers from the web can only open or search
             return self._picked(fitting[0], error, offered)
         if error.words and not error.name:
             return [f"click {text}"]
-        if self.from_web:  # they described the name. The model stays out of it, because the question may repeat words from the web
-            return self._instead_do(f"search google for {error.words} {text}")
+        if error.name and self.unknown:  # they described the name, so look that up too. `reword` stays out of it, because the question may repeat words from the web
+            detail = re.sub(r"^(?:the|an?|it's|its) ", "", text, flags=re.IGNORECASE)
+            self.request += f", {text}"
+            if re.search(r"\b(?:my|our)\b", text, re.IGNORECASE):  # the web can't know what is theirs
+                raise Confused(str(error), error.words, name=True)
+            self.described = detail if self.unknown.casefold() in detail.casefold() else f"{self.unknown} {detail}"
+            raise Confused(str(error), self.described, name=True)
         request = planner.reword(self.models.write(), unclear, question, text)
         self._check()
         steps = self._instead_do(request)
         self.guess = True  # the model put it together, so changing something needs a yes
+        if error.name and not re.search(r"\b(?:google|web|internet|online|search|look up)\b", text, re.IGNORECASE) and any(_WEB_SEARCH.match(step) for step in steps):
+            raise Confused(str(error), error.words, name=True)  # they never asked for a search, and web help may be off
         return steps
 
     def _instead_do(self, request: str) -> list[str]:
@@ -848,6 +862,7 @@ _CANCEL = re.compile(r"(?:no(?:pe|thing| thanks| thank you)?|nah|cancel(?: (?:it
 _YES = re.compile(r"yes(?: please)?|yeah|yep|yup|correct|right|exactly|ok(?:ay)?|sure|that(?:'s| is)? (?:it|one|right)", re.IGNORECASE)
 _LEAD_IN = re.compile(r"^(?:(?:no|nah|sorry|oh|well|actually),\s*|(?:i mean|i meant|actually|just|only|please),?\s+)+", re.IGNORECASE)
 _LOOK_IT_UP = re.compile(r"(?:google|search(?: for)?|look up) (?:it|that|this)(?: online)?|look (?:it|that|this) up(?: online)?", re.IGNORECASE)
+_WEB_SEARCH = re.compile(r"(?:search (?:for )?(?:the )?)?(?:google|web|internet|online)\b|look up\b", re.IGNORECASE)  # a step that opens a web search in the browser
 _FILLER = set("the a an my one in on from of to file folder called named it that this app please".split())
 
 

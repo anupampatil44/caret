@@ -89,7 +89,10 @@ class Api:
 
     def show_bar(self) -> None:
         if self._current and self._current["status"] in {"working", "asking"}:
-            return self._place("pill")
+            self._place("pill")
+            if (self._current["ask"] or {}).get("box"):
+                self.take_keys()
+            return
         front = screen.front_window()
         if front and front.pid != os.getpid():
             self._target = front
@@ -135,7 +138,10 @@ class Api:
             return
         if not self._settings["ready"]:
             self.save_setting("ready", True)  # used the shortcut before finishing the welcome screen
+        if self._late.is_alive():  # a shortcut was being changed, and Stop must work during a task
+            self.resume_keys()
         self._stop.clear()
+        self._used = time.time()
         self._undo = []
         self._current = {"id": uuid.uuid4().hex[:12], "task": request, "status": "working", "started": time.time(), "steps": [], "message": "", "ask": None, "undo": False}
         self.hide_bar()  # gives the keyboard back to the app the user was in
@@ -178,18 +184,31 @@ class Api:
         self._answered.clear()
         self._answer = "no"
         self._current.update(status="asking", ask={"title": question.title, "facts": question.facts, "answers": question.answers, "no": question.no, "box": question.box})
+        self._front = user32.GetForegroundWindow()
+        # The box may only take the keyboard when nobody has touched it or the mouse since they last used Caret.
+        # A key pressed in the first second was still meant for the other app, so the page gives the keyboard back.
+        free = question.box and _last_input() <= self._used + 0.5
+        self._current["ask"]["guard"] = time.time() + 1.2 if free else 0
         self._push(current=self._current)
-        front = user32.GetForegroundWindow()
         self._place("pill")
-        if question.box:  # so the user can type straight away
+        if free:
             _bring_forward(self._handle())
         while not self._answered.wait(15):  # nobody may be there, so don't hold the memory until they are
             self._engine.rest()
-        if question.box and front and user32.GetForegroundWindow() == self._handle():
-            user32.SetForegroundWindow(front)  # give the keyboard back
+        if question.box:
+            self.give_keys_back()
+        self._used = time.time()
         self._current.update(status="working", ask=None)
         self._push(current=self._current)
         return self._answer
+
+    def take_keys(self) -> None:
+        """The user clicked the box or pressed the shortcut. This window doesn't get the keyboard from a click alone."""
+        _bring_forward(self._handle())
+
+    def give_keys_back(self) -> None:
+        if self._front and user32.GetForegroundWindow() == self._handle():
+            user32.SetForegroundWindow(self._front)
 
     def answer(self, value: str) -> None:
         self._answer = str(value)
@@ -460,6 +479,7 @@ class Api:
     _height, _shape, _shown, _offered = 330, "bar", False, (models.RECOMMENDED, "decide")
     _late = threading.Timer(0, print)  # brings the shortcuts back, see pause_keys
     _choices, _apps = [], []
+    _used, _front = 0.0, None  # when the user last used Caret, and the window they were in before a question
 
     def _handle(self) -> int:
         return int(self._float.native.Handle.ToInt64())
@@ -609,6 +629,13 @@ def _bring_forward(handle: int) -> None:
     user32.keybd_event(0xE8, 0, 0, None)  # see hands.focus
     user32.keybd_event(0xE8, 0, 2, None)
     user32.SetForegroundWindow(handle)
+
+
+def _last_input() -> float:
+    """When the keyboard or mouse was last used, by the user or by Caret, on the clock of time.time()."""
+    info = (wintypes.UINT * 2)(8)
+    user32.GetLastInputInfo(info)
+    return time.time() - ((kernel32.GetTickCount() - info[1]) & 0xFFFFFFFF) / 1000
 
 
 def _starts_with_windows() -> bool:

@@ -118,6 +118,7 @@ function questionCard(app, clock) {
   const hint = ask.answers.length ? "Or type what you meant" : "Type what you meant";
   const input = h("input", {
     class: "ask-input", type: "text", placeholder: hint, "aria-label": hint, maxlength: "300", autocomplete: "off", "data-key": "ask-input", value: ask.draft || "",
+    onpointerdown: () => { ask.guard = 0; app.api.take_keys(); },
     oninput: () => { ask.draft = input.value; },  // kept if the card is drawn again
     onkeydown: (event) => { if (event.key === "Enter" && !event.isComposing) send(); },
   });
@@ -129,5 +130,6 @@ function questionCard(app, clock) {
     h("div", { class: "ask-foot is-list" },
       ask.answers.length > 0 && h("div", { class: "ask-answers" }, ask.answers.map(([value, label], index) => button(label, { onClick: () => app.api.answer(value), focusKey: `answer-${index}` }))),
       h("div", { class: "ask-type" }, input, iconButton("arrow", "Send answer", send, { "data-key": "ask-send" })),
-      h("div", { class: "ask-keys" }, h("span", null, h("kbd", null, "Enter"), " to send"), button(ask.no, { onClick: cancel, focusKey: "deny" }))));
+      h("div", { class: "ask-keys" }, h("span", { class: "with-keys" }, h("kbd", null, "Enter"), " to send"),
+        h("span", { class: "without-keys" }, "Click the box or press ", shortcut(app.state.settings.open_keys), " to type"), button(ask.no, { onClick: cancel, focusKey: "deny" }))));
 }
