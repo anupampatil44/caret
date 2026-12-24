@@ -7,7 +7,7 @@ function commandBar(app) {
   let active = 0;
   let items = [];
 
-  const list = h("div", { class: "bar-list", id: "bar-list", role: "listbox", "aria-label": "Suggestions and recent tasks" });
+  const list = h("div", { class: "bar-list", id: "bar-list", role: "listbox", "aria-label": "Recent tasks and examples" });
   const input = h("input", {
     class: "bar-input", type: "text", placeholder: "What should Caret do?", "aria-label": "Task", maxlength: "1000",
     role: "combobox", "aria-expanded": "true", "aria-controls": "bar-list", autocomplete: "off", spellcheck: "false", "data-key": "bar-input",
@@ -30,11 +30,11 @@ function commandBar(app) {
   function draw() {
     const wanted = query.trim().toLowerCase();
     const matches = (text) => text.toLowerCase().includes(wanted);
-    const recent = [...new Set(state.runs.map((run) => run.task))].filter(matches).slice(0, 3);
+    const recent = [...new Set(state.runs.map((run) => run.task))].filter(matches).slice(0, 5);
     items = [
       ...(wanted ? [{ group: "Run", text: query.trim(), iconName: "arrow" }] : []),
       ...recent.map((text) => ({ group: "Recent", text, iconName: "clock" })),
-      ...state.suggestions.filter((text) => matches(text) && !recent.includes(text)).map((text) => ({ group: "Suggestions", text, iconName: "arrow" })),
+      ...(state.runs.length ? [] : state.suggestions.filter(matches).map((text) => ({ group: "Examples", text, iconName: "arrow" }))),  // only until there are real requests to show
     ];
     let lastGroup = "";
     list.replaceChildren(...items.flatMap((item, index) => {
