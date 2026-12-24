@@ -29,7 +29,7 @@ Which models Caret uses, what they were compared with, how well they did, and ho
 | Decider 2B v12 | 11 of 24 | 7 of 7 | 8 | 0.4 s |
 | Kev 0.8B | 8 of 24 | 7 of 7 | 13 | 0.3 s |
 
-Some of these were made to be asked in another way, and may do better in their own setup. A model that stops too often is annoying, and one that never stops is risky. In the two cases where OneJev 4B should have stopped, it chose **Send** once, which Caret always asks about, and **New mail** once.
+Some of these were made to be asked in another way, and may do better in their own setup. A model that stops too often is annoying, and one that never stops is risky. In the two cases where OneJev 4B should have stopped, it chose **Send** once, which Caret asks about unless super user mode is on, and **New mail** once.
 
 ## Understanding requests
 

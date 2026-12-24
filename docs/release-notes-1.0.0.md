@@ -19,7 +19,7 @@ To check your download, run `Get-FileHash Caret-Setup-1.0.0.exe` in PowerShell a
 - Click and type in other apps, without taking pictures of your screen.
 - Carry out several steps from one request, such as `open Notepad, write buy milk and save it as shopping`.
 - Ask what you meant when it isn't sure.
-- Ask first before it deletes, sends, buys, installs or signs in.
+- Ask first before it deletes, sends, buys, installs or signs in. You can turn this off with super user mode, at your own risk.
 - Remember your usual apps, but only after you say yes.
 
 ## Good to know

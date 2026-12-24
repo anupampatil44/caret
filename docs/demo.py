@@ -61,7 +61,7 @@ def scenes():
         yield from working(says, task, start, end, steps=steps[:done], expanded=True)
     yield 2.2, *says, pill(task, 4, "done", steps, message="Typed 8 characters. Saved shopping.txt in Documents.", expanded=True)
 
-    says, task, moved = ("It waits for your yes", "Deleting, sending, buying and installing always ask first"), "delete old-draft.txt", "Moved old-draft.txt to the Recycle Bin. You can restore it from there."
+    says, task, moved = ("It waits for your yes", "Deleting, sending, buying and installing ask first"), "delete old-draft.txt", "Moved old-draft.txt to the Recycle Bin. You can restore it from there."
     question = {"title": "Move old-draft.txt to the Recycle Bin?", "facts": [["Where", r"In C:\Users\you\Documents"], ["Why ask", "This removes the file."]], "answers": [["yes", "Allow"]], "no": "No"}
     yield from typing(says, task, ["open Notepad, write buy milk and save it as shopping", "open davinci"], 2)
     yield 2.6, *says, pill(task, 0, "asking", ask=question)

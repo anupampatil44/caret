@@ -13,13 +13,32 @@ What Caret asks about, what it refuses, what leaves your PC, and how to delete e
 | Changes a file or a Windows setting after guessing what a short request meant | "This is Caret's best guess at what you mean" |
 | Uses an app for the first time | *Allow once*, *Always allow* or *No* |
 
-Nothing happens until you choose. There is no time limit, and pressing Stop counts as no.
+Unless you turn on [super user mode](#super-user-mode), nothing happens until you choose. There is no time limit, and pressing Stop counts as no.
 
 For more control, turn on **Settings > Approvals > Ask before every step**. To block an app completely, set it to **Never** under **Permissions**. An app appears there after you choose *Always allow* for it.
 
 ![An approval before deleting a file](images/approval.png)
 
 **Where this can fail.** Caret judges a button by its name, in English. A risky button with an unusual name, or in another language, may not be caught. Watch Caret when the result matters.
+
+## Super user mode
+
+**Permissions > Super user mode** makes Caret go ahead without asking for permission. It's off until you turn it on and confirm, it stays on after a restart, and you use it at your own risk.
+
+**What it skips:** everything in the table above, **Ask before every step** and **Ask before searching**. Those choices are kept, and apply again when you turn it off.
+
+**What can go wrong:** Caret can misunderstand you or press the wrong button. A sent message, a payment or something deleted inside an app may be impossible to undo. Text in an email or on a page could also mislead the model that chooses buttons, and there would be no question to catch it.
+
+**What still holds:**
+
+- Apps you set to **Never** stay blocked, and so does everything under [What Caret won't do](#what-caret-wont-do).
+- Stop works, and web help that is off stays off.
+- Caret still asks what you meant when it can't tell, whether to search in your browser when it's stuck, and whether to remember a preference.
+- **Activity** adds "Done without asking" to each step that would have asked.
+
+**Turning it off** works at once, even during a task. A red **Super user** label shows in the bar and on the task card while it's on, and the main window shows a notice.
+
+Only the switch in Caret's window turns it on. A request, a preference, a web result or a model can't, and it can't be turned on while a task is running. Like all settings it's kept in an ordinary file, so another program running under your Windows account could change it.
 
 ## What Caret won't do
 
@@ -76,9 +95,9 @@ The card shows each search while it runs:
 - anything in quotes, or that you asked Caret to type or send;
 - anything you call "my", such as "my journal".
 
-These rules look at how the words are written. **A private name that looks like an app name can still be sent.** Turn on **Ask before searching** to see the words first, or turn web help off.
+These rules look at how the words are written. **A private name that looks like an app name can still be sent.** Turn on **Ask before searching** to see the words first (super user mode skips this), or turn web help off.
 
-**What comes back is treated as untrusted.** It can help word a question, and nothing more. It can't become a step by itself, save a preference or skip an approval. An answer based on it can only open or search for something, and only after you pick it. The text appears in **Activity** until Caret closes, so you can see what was used.
+**What comes back is treated as untrusted.** It can help word a question, and nothing more. It can't become a step by itself, save a preference, skip an approval or turn on super user mode. An answer based on it can only open or search for something, and only after you pick it. The text appears in **Activity** until Caret closes, so you can see what was used.
 
 ### The models
 

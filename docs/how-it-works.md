@@ -14,7 +14,7 @@ The request is `open Notepad, write buy milk and save it as shopping`.
 
 **3. It opens Notepad** and waits for its window, for up to 12 seconds. *(`actions.py`, `screen.py`)*
 
-**4. It checks that it may use Notepad.** The first time, you see **Let Caret use Notepad?** with *Allow once*, *Always allow* and *No*. Some apps are never allowed, whatever you choose. *(`agent.py`, `store.py`)*
+**4. It checks that it may use Notepad.** The first time, you see **Let Caret use Notepad?** with *Allow once*, *Always allow* and *No*. Some apps are never allowed, whatever you choose. In [super user mode](privacy-and-safety.md#super-user-mode), this question and the approvals below are skipped. *(`agent.py`, `store.py`)*
 
 **5. It types.** If Notepad reopened an old note, Caret starts a new tab instead of adding to it. It checks that the words really came from you, types them with real key presses, reads them back, and tries once more, slower, if a letter went wrong. If another window comes to the front, it stops typing. *(`hands.py`)*
 
