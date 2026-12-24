@@ -20,7 +20,7 @@ python -m venv .venv
 .venv\Scripts\python -m pytest
 ```
 
-The app downloads its models, about 6 GB, the first time you open it. The tests don't need them. They also never touch your real settings or history, and they don't click or type on your PC.
+The app downloads its models, about 7 GB, the first time you open it. The tests don't need them. They also never touch your real settings or history, and they don't click or type on your PC.
 
 [How Caret works](docs/how-it-works.md) explains which file does what.
 
@@ -41,6 +41,8 @@ Please keep these true. If a change needs to bend one, say so clearly in the pul
 - Add a test for each bug you fix, and for anything that touches files, approvals or privacy.
 - Write messages in plain words that say what happened and what to do next.
 - If you change a prompt, a check or a model, run the matching [benchmark](docs/models-and-benchmarks.md#run-the-tests-yourself) before and after, and put both results in the pull request.
+
+Send it as a pull request to `main`. It can be merged once the tests pass on GitHub and I've reviewed it.
 
 Two easy places to start in `src/caret`:
 
