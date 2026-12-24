@@ -1,36 +1,45 @@
-// Holds the screen state, draws the right surface, and talks to Caret through `api`.
-// The API is Python in the real app and sample.js in the design preview.
+// Holds the screen state and draws the right surface. app.py sends changes through App.set.
 "use strict";
 
 const App = {
   state: null,
   api: null,
+  float: location.hash === "#float",
 
-  start(api, initial, view) {
-    this.api = api;
-    this.view = view;
-    this.state = { page: "home", search: "", filter: "all", step: 0, setupStep: 0, expanded: false, ...initial };
+  async start() {
+    this.api = window.pywebview.api;
+    this.state = { page: "home", search: "", filter: "all", step: 0, setupStep: 0, expanded: false, reads: null, stopping: false, job: null, jobError: "", checked: null, note: "", ...await this.api.state() };
     this.applyTheme();
     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => this.applyTheme());
     setInterval(() => this.tick(), 1000);
+    // Clicking another app closes the bar, as in the Start menu.
+    if (this.float) window.addEventListener("blur", () => { if (!this.state.current) this.api.hide_bar(); });
     this.render();
   },
 
   set(changes) {
+    if (!this.state) return;
+    if ("current" in changes) changes.stopping = false;
+    const before = this.state.page;
     Object.assign(this.state, changes);
+    if (changes.settings) this.applyTheme();
+    if (this.state.page !== before) return this.go(this.state.page);
     this.render();
   },
 
   setting(key, value) {
     this.state.settings[key] = value;
-    this.api.saveSetting(key, value);
+    this.api.save_setting(key, value);
     if (key === "theme") this.applyTheme();
   },
 
   go(page) {
-    this.set({ page, search: "", step: 0 });
+    Object.assign(this.state, { page, search: "", step: 0, reads: null, note: "" });
+    this.render();
     const content = document.querySelector(".content");
     if (content) content.scrollTop = 0;
+    const run = page.split("/")[1];
+    if (run) this.api.reads(run).then((reads) => this.set({ reads }));
   },
 
   applyTheme() {
@@ -39,33 +48,51 @@ const App = {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   },
 
-  // Redraw everything, then put the keyboard focus back where it was.
+  view() {
+    if (this.float) return this.state.current ? "pill" : "bar";
+    return this.state.installed && this.state.settings.ready ? "main" : "setup";
+  },
+
+  // Redraw everything, then put the keyboard focus and any typed text back where they were.
   render() {
-    const views = { bar: commandBar, pill: runningPill, main: mainWindow, setup: setupWindow };
-    const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : null;
+    const view = this.view();
+    if (view === "bar" && document.querySelector(".bar") && !this.state.fresh) return;
+    this.state.fresh = false;
+    const active = document.activeElement;
+    const focused = active && active.dataset ? active.dataset.key : null;
+    const typed = focused && active.matches("input[type=text], input[type=search]") ? active.value : null;
     const scroll = document.querySelector(".content")?.scrollTop || 0;
-    document.body.className = `view-${this.view}`;
-    document.getElementById("root").replaceChildren(views[this.view](this));
+    document.body.className = `view-${view}`;
+    document.getElementById("root").replaceChildren({ bar: commandBar, pill: runningPill, main: mainWindow, setup: setupWindow }[view](this));
     const content = document.querySelector(".content");
     if (content) content.scrollTop = scroll;
-    if (focused) document.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus();
+    const again = focused && document.querySelector(`[data-key="${CSS.escape(focused)}"]`);
+    if (again) {
+      if (typed !== null) again.value = typed;
+      again.focus();
+    }
     this.resized();
+  },
+
+  focusBar() {
+    this.state.fresh = true;
+    this.render();
   },
 
   tick() {
     const { current } = this.state;
-    if (!current || !["working", "approval"].includes(current.status)) return;
-    current.seconds += 1;
     const clock = document.querySelector("[data-clock]");
-    if (clock) clock.textContent = elapsed(current.seconds);
+    if (clock && current && current.status !== "done") clock.textContent = elapsed(Date.now() / 1000 - current.started);
   },
 
-  // Floating windows are only as tall as what they show.
+  // The floating window is only as tall as what it shows.
   resized() {
-    if (this.view !== "bar" && this.view !== "pill") return;
+    if (!this.float) return;
     requestAnimationFrame(() => {
       const surface = document.querySelector(".surface");
       if (surface) this.api.resize(Math.ceil(surface.getBoundingClientRect().height));
     });
   },
 };
+
+window.addEventListener("pywebviewready", () => App.start());

@@ -1,4 +1,4 @@
-// The two floating surfaces: the command bar and the running pill.
+// The floating window: the command bar, then the running pill.
 "use strict";
 
 function commandBar(app) {
@@ -9,7 +9,7 @@ function commandBar(app) {
 
   const list = h("div", { class: "bar-list", id: "bar-list", role: "listbox", "aria-label": "Suggestions and recent tasks" });
   const input = h("input", {
-    class: "bar-input", type: "text", placeholder: "What should Caret do?", "aria-label": "Task",
+    class: "bar-input", type: "text", placeholder: "What should Caret do?", "aria-label": "Task", maxlength: "1000",
     role: "combobox", "aria-expanded": "true", "aria-controls": "bar-list", autocomplete: "off", spellcheck: "false", "data-key": "bar-input",
     oninput: () => { query = input.value; active = 0; draw(); },
     onkeydown: (event) => {
@@ -20,100 +20,82 @@ function commandBar(app) {
         draw();
       } else if (event.key === "Enter") {
         event.preventDefault();
-        run(items[active] ? items[active].text : query);
+        if (items[active]) app.api.run(items[active].text);
       } else if (event.key === "Escape") {
-        app.api.hideBar();
+        app.api.hide_bar();
       }
     },
   });
 
-  function run(text) {
-    if (text.trim()) app.api.run(text.trim());
-  }
-
   function draw() {
     const wanted = query.trim().toLowerCase();
     const matches = (text) => text.toLowerCase().includes(wanted);
-    const typed = wanted ? [{ group: "Run", text: query.trim(), iconName: "arrow" }] : [];
+    const recent = [...new Set(state.runs.map((run) => run.task))].filter(matches).slice(0, 3);
     items = [
-      ...typed,
-      ...state.suggestions.filter(matches).slice(0, 3).map((text) => ({ group: "Suggestions", text, iconName: "arrow" })),
-      ...state.runs.map((run) => run.task).filter(matches).slice(0, 3).map((text) => ({ group: "Recent", text, iconName: "clock" })),
+      ...(wanted ? [{ group: "Run", text: query.trim(), iconName: "arrow" }] : []),
+      ...recent.map((text) => ({ group: "Recent", text, iconName: "clock" })),
+      ...state.suggestions.filter((text) => matches(text) && !recent.includes(text)).map((text) => ({ group: "Suggestions", text, iconName: "arrow" })),
     ];
     let lastGroup = "";
     list.replaceChildren(...items.flatMap((item, index) => {
-      const heading = item.group !== lastGroup && item.group !== "Run" ? h("div", { class: "bar-heading", role: "presentation" }, item.group) : null;
+      const heading = item.group !== lastGroup && item.group !== "Run" ? [h("div", { class: "bar-heading", role: "presentation" }, item.group)] : [];
       lastGroup = item.group;
-      const option = h("div", {
+      return [...heading, h("div", {
         class: `bar-item${index === active ? " is-active" : ""}`, role: "option", id: `bar-${index}`, "aria-selected": String(index === active),
         onmousemove: () => { if (active !== index) { active = index; draw(); } },
-        onmousedown: (event) => { event.preventDefault(); run(item.text); },
-      }, icon(item.iconName, 16), h("span", { class: "bar-item-text" }, item.text), index === active && h("kbd", null, "Enter"));
-      return heading ? [heading, option] : [option];
+        onmousedown: (event) => { event.preventDefault(); app.api.run(item.text); },
+      }, icon(item.iconName, 16), h("span", { class: "bar-item-text" }, item.text), index === active && h("kbd", null, "Enter"))];
     }));
     input.setAttribute("aria-activedescendant", items.length ? `bar-${active}` : "");
     app.resized();
   }
 
-  const offlineCloud = state.offline && state.mode === "gemini";
-  const footer = offlineCloud
-    ? notice("warn", "offline", "You're offline", "Gemini needs a connection. Private mode still works.",
-        button("Use Private", { onClick: () => app.set({ mode: "private" }) }))
-    : h("div", { class: "bar-footer" },
-        h("span", null, state.mode === "private" ? "The AI runs on this PC. Nothing goes to an AI service." : "Window text goes to Google while a task runs."),
-        h("span", { class: "bar-keys" }, h("kbd", null, "Esc"), "to close"));
-
   draw();
   queueMicrotask(() => input.focus());
   return h("main", { class: "surface bar" },
-    h("div", { class: "bar-top" }, logo(28), input, modeBadge(state.mode)), list, footer);
+    h("div", { class: "bar-top" }, logo(28), input, privateBadge()), list,
+    h("div", { class: "bar-footer" }, h("span", null, "The AI runs on this PC."), h("span", { class: "bar-keys" }, h("kbd", null, "Esc"), "to close")));
 }
 
 function runningPill(app) {
   const { state } = app;
   const { current } = state;
-  const steps = h("ol", { class: "pill-steps" }, current.steps.map((step, index) =>
-    h("li", { class: index === current.steps.length - 1 && current.status === "working" ? "is-now" : "" },
-      icon(index === current.steps.length - 1 && current.status === "working" ? "chevronRight" : "check", 14), h("span", null, step))));
+  const working = current.status === "working";
+  const clock = h("span", { class: "pill-time", "data-clock": "" }, elapsed(current.seconds || Date.now() / 1000 - current.started));
+  if (current.status === "asking") return askCard(app, clock);
 
-  const expand = iconButton(state.expanded ? "chevronUp" : "chevronDown", state.expanded ? "Hide steps" : "Show steps",
-    () => app.set({ expanded: !state.expanded }), { "aria-expanded": String(state.expanded), "data-key": "pill-expand" });
-  const clock = h("span", { class: "pill-time", "data-clock": "" }, elapsed(current.seconds));
-
-  if (current.status === "approval") return approvalCard(app, clock);
-
+  const last = current.steps.at(-1);
+  const count = `${current.steps.length} ${current.steps.length === 1 ? "step" : "steps"}`;
   const looks = {
-    working: { mark: h("span", { class: "spinner" }), title: current.steps.at(-1), detail: `Step ${current.steps.length} in ${current.app}` },
-    done: { mark: h("span", { class: "mark mark-done" }, icon("check", 16)), title: current.result, detail: `${current.steps.length} steps. ${current.sent}` },
-    failed: { mark: h("span", { class: "mark mark-failed" }, icon("alert", 16)), title: current.problem, detail: current.advice },
-    stopped: { mark: h("span", { class: "mark" }, icon("stop", 16)), title: "Stopped", detail: `Nothing more will happen. ${current.steps.length} steps were completed.` },
+    working: { mark: h("span", { class: "spinner" }), title: state.stopping ? "Stopping…" : last ? last.title : "Getting ready…", detail: current.task },
+    done: { mark: h("span", { class: "mark mark-done" }, icon("check", 16)), title: current.message, detail: count },
+    failed: { mark: h("span", { class: "mark mark-failed" }, icon("alert", 16)), title: "Caret couldn't finish", detail: current.message },
+    stopped: { mark: h("span", { class: "mark" }, icon("stop", 16)), title: "Stopped", detail: `Nothing more will happen. Finished ${count}.` },
   };
   const look = looks[current.status];
-  const actions = {
-    working: [clock, expand, button("Stop", { kind: "stop", iconName: "stop", onClick: () => app.api.stop(), focusKey: "pill-stop", title: "Ctrl+Alt+Esc" })],
-    done: [expand, button("Details", { onClick: () => app.api.openRun(current.id) }), iconButton("close", "Close", () => app.api.dismiss())],
-    failed: [expand, iconButton("close", "Close", () => app.api.dismiss())],
-    failedFoot: [state.mode === "private" ? button("Try with Gemini", { onClick: () => app.api.retryWithGemini() }) : button("Try again", { onClick: () => app.api.run(current.task) })],
-    stopped: [expand, button("Details", { onClick: () => app.api.openRun(current.id) }), iconButton("close", "Close", () => app.api.dismiss())],
-  };
+  const expand = current.steps.length > 0 && iconButton(state.expanded ? "chevronDown" : "chevronUp", state.expanded ? "Hide steps" : "Show steps",
+    () => app.set({ expanded: !state.expanded }), { "aria-expanded": String(state.expanded), "data-key": "pill-expand" });
+  const steps = h("ol", { class: "pill-steps" }, current.steps.map((step) => h("li", null, icon("check", 14), h("span", null, step.title))));
 
   return h("main", { class: "surface pill" },
     h("div", { class: "pill-top" }, look.mark,
       h("div", { class: "pill-text", role: "status" }, h("div", { class: "pill-title" }, look.title), h("div", { class: "pill-detail" }, look.detail)),
-      h("div", { class: "pill-actions" }, actions[current.status])),
-    current.status === "failed" && h("div", { class: "pill-choice" }, actions.failedFoot),
-    state.expanded && h("div", { class: "pill-more" }, steps,
-      h("div", { class: "pill-foot" }, modeBadge(state.mode), h("span", null, current.task))));
+      h("div", { class: "pill-actions" }, working && clock, expand,
+        working ? button("Stop", { kind: "stop", iconName: "stop", onClick: () => app.api.stop(), focusKey: "pill-stop", disabled: state.stopping })
+          : iconButton("close", "Close", () => app.api.dismiss()))),
+    !working && h("div", { class: "pill-choice" },
+      current.undo && button("Undo", { onClick: () => app.api.undo() }),
+      button("Details", { onClick: () => app.api.open_run(current.id) })),
+    state.expanded && h("div", { class: "pill-more" }, steps));
 }
 
-function approvalCard(app, clock) {
-  const { approval, app: appName } = app.state.current;
-  return h("main", { class: "surface pill approval", role: "alertdialog", "aria-labelledby": "approval-title", "aria-describedby": "approval-facts" },
-    h("div", { class: "approval-head" }, h("span", { class: "mark mark-ask" }, icon("shield", 16)),
-      h("div", { class: "pill-text" }, h("div", { class: "pill-title", id: "approval-title" }, approval.title), h("div", { class: "pill-detail" }, `In ${appName}. Caret waits until you choose.`)), clock),
-    h("dl", { class: "facts", id: "approval-facts" }, approval.facts.map(([name, value]) => [h("dt", null, name), h("dd", null, value)])),
-    h("div", { class: "approval-foot" }, modeBadge(app.state.mode),
-      h("div", { class: "approval-actions" },
-        button("Deny", { onClick: () => app.api.decide(false), focusKey: "deny" }),
-        button(approval.confirm, { kind: "primary", onClick: () => app.api.decide(true), focusKey: "allow" }))));
+function askCard(app, clock) {
+  const { title, facts, answers } = app.state.current.ask;
+  return h("main", { class: "surface pill", role: "alertdialog", "aria-labelledby": "ask-title", "aria-describedby": "ask-facts" },
+    h("div", { class: "pill-top" }, h("span", { class: "mark mark-ask" }, icon("shield", 16)),
+      h("div", { class: "pill-text" }, h("div", { class: "pill-title", id: "ask-title" }, title), h("div", { class: "pill-detail" }, "Caret waits until you choose.")), clock),
+    facts.length > 0 && h("dl", { class: "facts", id: "ask-facts" }, facts.map(([name, value]) => [h("dt", null, name), h("dd", null, value)])),
+    h("div", { class: answers.length > 2 ? "ask-foot is-list" : "ask-foot" },
+      button("Don't allow", { onClick: () => app.api.answer("no"), focusKey: "deny" }),
+      answers.map(([value, label], index) => button(label, { kind: index === 0 && answers.length < 3 ? "primary" : "secondary", onClick: () => app.api.answer(value), focusKey: `answer-${index}` }))));
 }

@@ -9,7 +9,6 @@ const ICONS = {
   activity: ["M4 6h16", "M4 12h16", "M4 18h10"],
   shield: ["M12 3l7.5 2.8v5.4c0 4.6-3.1 8-7.5 9.8-4.4-1.8-7.5-5.2-7.5-9.8V5.8z"],
   shieldCheck: ["M12 3l7.5 2.8v5.4c0 4.6-3.1 8-7.5 9.8-4.4-1.8-7.5-5.2-7.5-9.8V5.8z", "M8.8 12l2.3 2.3 4.2-4.6"],
-  cloud: ["M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 9.6 4.5 4.5 0 0 0 7 18.5z"],
   chip: ["M7 7h10v10H7z", "M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"],
   settings: ["M4 7h9M17 7h3M4 17h3M11 17h9", "M15 9.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z", "M9 19.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z"],
   search: ["M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z", "M15.5 15.5 20 20"],
@@ -22,13 +21,9 @@ const ICONS = {
   chevronRight: ["M9.5 6l6 6-6 6"],
   back: ["M14.5 6l-6 6 6 6"],
   clock: ["M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17z", "M12 7.5V12l3 2"],
-  image: ["M4 5h16v14H4z", "M4 16l5-5 4 4 2.5-2.5L20 17"],
-  text: ["M5 6h14M5 11h14M5 16h9"],
   export: ["M12 15V4", "M8 8l4-4 4 4", "M5 14v6h14v-6"],
-  key: ["M8 16.5a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M12 12.5h8.5v3.5M17 12.5v2.5"],
   download: ["M12 4v11", "M8 11l4 4 4-4", "M5 19.5h14"],
   arrow: ["M5 12h14", "M13 6l6 6-6 6"],
-  offline: ["M4 4l16 16", "M8.5 9.2A4.5 4.5 0 0 0 7 18.5h10", "M10.5 6.2A6 6 0 0 1 17.6 10.5 4 4 0 0 1 20.4 16"],
 };
 
 function icon(name, size = 18) {
@@ -52,7 +47,7 @@ function h(tag, props, ...children) {
     if (value === null || value === undefined || value === false) continue;
     if (key === "class") node.className = value;
     else if (key.startsWith("on")) node.addEventListener(key.slice(2).toLowerCase(), value);
-    else if (key === "value" || key === "checked" || key === "disabled") node[key] = value;
+    else if (key === "value" || key === "checked" || key === "disabled" || key === "selected") node[key] = value;
     else node.setAttribute(key, value === true ? "" : value);
   }
   for (const child of children.flat(Infinity)) {
@@ -71,12 +66,8 @@ function iconButton(name, label, onClick, extra = {}) {
   return h("button", { type: "button", class: "icon-btn", "aria-label": label, title: label, onclick: onClick, ...extra }, icon(name));
 }
 
-function modeBadge(mode) {
-  const isPrivate = mode === "private";
-  return h("span", {
-    class: `badge ${isPrivate ? "badge-private" : "badge-cloud"}`,
-    title: isPrivate ? "The AI runs on this PC. Nothing goes to an AI service." : "Uses Gemini. Window text is sent to Google.",
-  }, icon(isPrivate ? "shieldCheck" : "cloud", 14), isPrivate ? "Private" : "Gemini");
+function privateBadge() {
+  return h("span", { class: "badge", title: "The AI runs on this PC. Nothing goes to an AI service." }, icon("shieldCheck", 14), "Private");
 }
 
 const STATUS = {
@@ -116,11 +107,6 @@ function group(title, ...rows) {
 
 function emptyState(iconName, title, detail, action) {
   return h("div", { class: "empty" }, h("div", { class: "empty-icon" }, icon(iconName, 26)), h("h2", null, title), h("p", null, detail), action);
-}
-
-function skeleton(count) {
-  return h("div", { class: "panel", role: "status", "aria-label": "Loading" },
-    Array.from({ length: count }, () => h("div", { class: "skeleton-row" }, h("span"), h("span"))));
 }
 
 function notice(kind, iconName, title, detail, action) {

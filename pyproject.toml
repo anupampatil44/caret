@@ -1,37 +1,30 @@
 [project]
 name = "caret"
-version = "0.1.0"
-description = "Caret is a Windows app that drives other apps from a chat window"
+description = "Tell your PC what to do. Private, offline computer use for Windows."
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.11"
-dependencies = [
-  "uiautomation>=2.0.18",
-  "python-dotenv>=1.0.1",
-  "google-genai>=1.0.0",
-  "openai>=1.40.0",
-  "anthropic>=0.40.0",
-  "pywebview>=5.0",
-  "sherpa-onnx>=1.12.0",
-]
+dynamic = ["version"]
+dependencies = ["comtypes>=1.4", "pywebview>=6.0", "uiautomation>=2.0.20"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
-
-[project.scripts]
-cu = "harness.cli:main"
+dev = ["pillow>=10", "pyinstaller>=6.10", "pytest>=8"]
 
 [project.gui-scripts]
-caret = "harness.app:main"
+caret = "caret.__main__:main"
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
+
+[tool.setuptools.dynamic]
+version = { attr = "caret.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-harness = ["web/index.html"]
+caret = ["web/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

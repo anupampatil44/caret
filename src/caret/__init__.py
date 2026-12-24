@@ -1,3 +1,3 @@
-"""Caret: ask your PC to do something, and it does it. Runs offline."""
+"""Caret does small jobs on a Windows PC, with models that run on that PC."""
 
-__version__ = "1.0.0.dev0"
+__version__ = "1.0.0"

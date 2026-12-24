@@ -1,0 +1,472 @@
+"""The desktop app: main window, floating bar, global shortcuts and tray icon."""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import logging
+import os
+import sys
+import threading
+import time
+import uuid
+import winreg
+from concurrent.futures import ThreadPoolExecutor
+from ctypes import wintypes
+from datetime import datetime
+from pathlib import Path
+
+import comtypes
+import webview
+
+from caret import __version__, actions, apps, models, runtime, screen, store
+from caret.agent import Ask, Task
+from caret.screen import kernel32, user32
+
+WEB = Path(__file__).parent / "web"
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+SUGGESTIONS = ["Open Notepad and write hello", "Open Calculator and work out 45 times 12", "Turn on dark mode"]
+# Not Ctrl+Alt first: dictation apps often react to those two keys alone, and Windows can't tell us so.
+SPARE_KEYS = {"open_keys": ["alt+shift+space", "ctrl+alt+enter", "ctrl+alt+k"], "stop_keys": ["alt+shift+backspace", "ctrl+alt+backspace", "ctrl+alt+end"]}
+log = logging.getLogger("caret")
+
+user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, *[ctypes.c_int] * 4, wintypes.UINT]
+user32.MonitorFromPoint.argtypes, user32.MonitorFromPoint.restype = [wintypes.POINT, wintypes.DWORD], wintypes.HANDLE
+user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+user32.GetWindowLongW.argtypes, user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int], [wintypes.HWND, ctypes.c_int, wintypes.LONG]
+user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+kernel32.CreateEventW.argtypes, kernel32.CreateEventW.restype = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR], wintypes.HANDLE
+kernel32.SetEvent.argtypes = [wintypes.HANDLE]
+kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+
+
+class Api:
+    """What the screens can call. Names starting with an underscore are hidden from them."""
+
+    def __init__(self):
+        self._settings = store.settings()
+        self._engine = models.Engine(self._settings["gpu"])
+        # Windows' accessibility interface belongs to one thread, so every task runs on this one.
+        self._worker = ThreadPoolExecutor(1, "desk", initializer=comtypes.CoInitialize)
+        self._stop, self._answered, self._answer = threading.Event(), threading.Event(), "no"
+        self._target: screen.Window | None = None
+        self._current: dict | None = None
+        self._reads: dict[str, list[str]] = {}
+        self._undo: list = []
+        self._busy = threading.Lock()  # one task or model change at a time
+        self._keys = Hotkeys({"open_keys": self.show_bar, "stop_keys": self.stop})
+        self._main = self._float = None
+        self._quitting = False
+
+    # State -------------------------------------------------------------------
+
+    def state(self) -> dict:
+        return {"version": __version__, "settings": self._settings, "startup": _starts_with_windows(), "suggestions": SUGGESTIONS, "runs": store.history()[::-1][:200],
+                "current": self._current, "installed": models.installed(), "models": self._models(), "card": self._card(), "keyProblems": self._keys.problems}
+
+    def _push(self, **changes) -> None:
+        for window in (self._main, self._float):
+            try:
+                window.evaluate_js(f"App.set({json.dumps(changes)})")
+            except Exception:  # the window is closing
+                log.debug("push failed", exc_info=True)
+
+    def _card(self) -> str:
+        card = runtime.find_gpu(models.chosen().size) if runtime.SERVER.is_file() else None
+        return card[1] if card else ""
+
+    def _models(self) -> list[dict]:
+        used = models.chosen()
+        return [{"id": source.sha256, "name": source.repo, "file": source.file, "size": source.size, "license": source.license, "used": source == used,
+                 "kind": "recommended" if source == models.RECOMMENDED else "smaller" if source == models.SMALLER else "added", "here": source.path.is_file()}
+                for source in [models.RECOMMENDED, models.SMALLER, *models.added()]]
+
+    # Tasks -------------------------------------------------------------------
+
+    def show_bar(self) -> None:
+        if self._current and self._current["status"] in {"working", "asking"}:
+            return self._place("pill")
+        front = screen.front_window()
+        if front and front.pid != os.getpid():
+            self._target = front
+        self._current = None
+        self._push(current=None)
+        self._place("bar")
+
+    def hide_bar(self) -> None:
+        """Park the window off screen. A page that is really hidden stops drawing and comes back blank."""
+        self._shown, handle = False, self._handle()
+        if self._target and user32.GetForegroundWindow() == handle:
+            user32.SetForegroundWindow(self._target.handle)
+        user32.SetWindowPos(handle, None, -32000, -32000, 0, 0, 0x0015)  # keep size and order, no activate
+
+    def dismiss(self) -> None:
+        self.hide_bar()
+        self._current = None
+
+    def run(self, request: str) -> None:
+        request = " ".join(str(request).split())[:1000]
+        if not request or not models.installed() or not self._busy.acquire(blocking=False):
+            return
+        if not self._settings["ready"]:
+            self.save_setting("ready", True)  # used the shortcut before finishing the welcome screen
+        self._stop.clear()
+        self._undo = []
+        self._current = {"id": uuid.uuid4().hex[:12], "task": request, "status": "working", "started": time.time(), "steps": [], "message": "", "ask": None, "undo": False}
+        self.hide_bar()  # gives the keyboard back to the app the user was in
+        self._push(current=self._current)
+        self._place("pill")
+        self._worker.submit(self._work, request)
+
+    def _work(self, request: str) -> None:
+        current = self._current
+        try:
+            task = Task(request, self._target, self._engine, self._told, self._ask, store.permission, self._remember, self._stop, self._settings["every_step"])
+            result = task.run()
+            self._undo = result.undo
+            seconds = round(time.time() - current["started"], 1)
+            current.update(status=result.status, message=result.message, seconds=seconds, ask=None, undo=bool(result.undo))
+            store.add_run({"id": current["id"], "at": datetime.now().astimezone().isoformat(timespec="seconds"), "task": request, "status": result.status, "message": result.message,
+                           "seconds": seconds, "device": self._engine.runs_on(), "steps": current["steps"]})
+        except Exception:
+            log.exception("task failed")
+            current.update(status="failed", message="Something went wrong inside Caret. The details are in caret.log.", seconds=0, ask=None)
+        finally:
+            self._busy.release()
+        self._push(current=current, runs=store.history()[::-1][:200])
+
+    def _told(self, title: str, app: str, read: str) -> None:
+        self._current["steps"].append({"title": title, "app": app, "at": round(time.time() - self._current["started"], 1)})
+        self._reads.setdefault(self._current["id"], []).append(read)
+        while len(self._reads) > 50:
+            self._reads.pop(next(iter(self._reads)))
+        self._push(current=self._current)
+
+    def _ask(self, question: Ask) -> str:
+        self._answered.clear()
+        self._answer = "no"
+        self._current.update(status="asking", ask={"title": question.title, "facts": question.facts, "answers": question.answers})
+        self._push(current=self._current)
+        self._place("pill")
+        self._answered.wait()
+        self._current.update(status="working", ask=None)
+        self._push(current=self._current)
+        return self._answer
+
+    def answer(self, value: str) -> None:
+        self._answer = str(value)
+        self._answered.set()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self.answer("no")
+        if self._current and self._current["status"] in {"working", "asking"}:
+            self._push(stopping=True)
+
+    def undo(self) -> None:
+        def work():
+            try:
+                for step in self._undo:
+                    step()
+                self._current.update(message="Undone.", undo=False)
+            except Exception as error:
+                self._current.update(status="failed", message=str(error) if isinstance(error, actions.ActionError) else "That couldn't be undone.", undo=False)
+            self._undo = []
+            self._push(current=self._current)
+        self._worker.submit(work)
+
+    def open_run(self, run: str) -> None:
+        self.dismiss()
+        self.show_main(f"activity/{run}")
+
+    def reads(self, run: str) -> list[str] | None:
+        """What Caret read at each step. Kept in memory only, so None after a restart."""
+        return self._reads.get(run)
+
+    # Settings ----------------------------------------------------------------
+
+    def save_setting(self, key: str, value) -> None:
+        store.save(key, value)
+        self._settings = store.settings()
+        if key == "gpu":
+            self._engine.device = "auto" if value else None
+            self._worker.submit(self._engine.close)
+        if key in self._keys.actions:
+            self._keys.set({name: self._settings[name] for name in self._keys.actions})
+        self._push(settings=self._settings, keyProblems=self._keys.problems)
+
+    def set_permission(self, app: str, answer: str) -> None:
+        self._remember(app, answer)
+
+    def _remember(self, app: str, answer: str) -> None:
+        store.set_permission(app, answer)
+        self._settings = store.settings()
+        self._push(settings=self._settings)
+
+    def set_startup(self, on: bool) -> None:
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            if on:
+                command = f'"{sys.executable}"' if getattr(sys, "frozen", False) else f'"{Path(sys.executable).with_name("pythonw.exe")}" -m caret'
+                winreg.SetValueEx(key, "Caret", 0, winreg.REG_SZ, command + " --hidden")
+            elif _starts_with_windows():
+                winreg.DeleteValue(key, "Caret")
+        self._push(startup=_starts_with_windows())
+
+    def export_history(self) -> str:
+        path = store.export(actions.personal_folders()["downloads"])
+        return f"Saved {path.name} in Downloads."
+
+    def delete_history(self) -> None:
+        store.delete_history()
+        self._reads.clear()
+        self._push(runs=[])
+
+    # Models ------------------------------------------------------------------
+
+    def install(self) -> None:
+        def work():
+            models.install(self._progress("Caret's models"))
+            self._push(installed=True, card=self._card(), models=self._models())
+        self._job(work)
+
+    def add_model(self, name: str) -> None:
+        def work():
+            self._push(job={"title": "Looking on Hugging Face"})
+            self._try_model(models.find(str(name))[0])
+        self._job(work)
+
+    def use_model(self, model: str) -> None:
+        self._job(lambda: self._try_model(self._source(model)))
+
+    def keep_model(self, model: str) -> None:
+        """Use a model that did badly in the quick check, because the user said so."""
+        def work():
+            models.use(self._offered)
+            self._push(models=self._models())
+        self._job(work)
+
+    def remove_model(self, model: str) -> None:
+        def work():
+            source = self._source(model)
+            self._worker.submit(self._engine.close).result()
+            models.remove(source)
+            self._push(models=self._models())
+        self._job(work)
+
+    def _source(self, model: str) -> models.Source:
+        return next(source for source in [models.RECOMMENDED, models.SMALLER, *models.added()] if source.sha256 == model)
+
+    def _try_model(self, source: models.Source) -> None:
+        models.download(source, self._progress(source.repo))
+        self._push(job={"title": f"Checking {source.repo}"})
+
+        def test() -> models.Report:
+            self._engine.close()  # make room
+            with models.load(source, self._engine.device) as model:
+                return models.check(model)
+        report = self._worker.submit(test).result()
+        self._offered = source
+        if report.good:
+            models.use(source)
+        self._push(models=self._models(), checked={"name": source.repo, "right": report.right, "total": report.total, "seconds": round(report.seconds, 2), "good": report.good})
+
+    def _job(self, work) -> None:
+        """Run a download or model change in the background, with one place for errors."""
+        def run():
+            if not self._busy.acquire(blocking=False):
+                return self._push(jobError="Caret is busy. Try again when it has finished.")
+            try:
+                self._push(jobError="", checked=None)
+                work()
+            except models.ModelError as error:
+                self._push(jobError=str(error))
+            except Exception:
+                log.exception("model job failed")
+                self._push(jobError="Something went wrong. The details are in caret.log.")
+            finally:
+                self._busy.release()
+                self._push(job=None)
+        threading.Thread(target=run, daemon=True).start()
+
+    def _progress(self, title: str):
+        last = [0.0]
+
+        def progress(done: int, total: int) -> None:
+            if time.monotonic() - last[0] > 0.25 or done == total:
+                last[0] = time.monotonic()
+                self._push(job={"title": f"Downloading {title}", "done": done, "total": total})
+        return progress
+
+    # Windows -----------------------------------------------------------------
+
+    def resize(self, height: int) -> None:
+        self._height = max(60, min(int(height), 900))
+        if self._shown:
+            self._place(self._shape, focus=False)
+
+    def show_main(self, page: str = "") -> None:
+        self._main.show()
+        self._main.restore()
+        user32.SetForegroundWindow(int(self._main.native.Handle.ToInt64()))
+        if page:
+            self._push(page=page)
+
+    def quit(self) -> None:
+        self._quitting = True
+        self.stop()
+        self._engine.close()
+        for window in (self._float, self._main):
+            window.destroy()
+
+    _height, _shape, _shown, _offered = 330, "bar", False, models.RECOMMENDED
+
+    def _handle(self) -> int:
+        return int(self._float.native.Handle.ToInt64())
+
+    def _place(self, shape: str, focus: bool = True) -> None:
+        """The bar opens near the top and takes the keyboard. The pill sits bottom right and must not."""
+        self._shape, self._shown = shape, True
+        handle, point, info = self._handle(), wintypes.POINT(), (wintypes.DWORD * 10)(40)
+        user32.GetCursorPos(ctypes.byref(point))
+        user32.GetMonitorInfoW(user32.MonitorFromPoint(point, 2), info)
+        left, top, right, bottom = (ctypes.c_long(value).value for value in info[5:9])
+        scale = user32.GetDpiForWindow(handle) / 96
+        width, height = int((680 if shape == "bar" else 440) * scale), int(self._height * scale)
+        x = left + (right - left - width) // 2 if shape == "bar" else right - width - int(16 * scale)
+        y = top + (bottom - top) // 6 if shape == "bar" else bottom - height - int(16 * scale)
+        user32.SetWindowPos(handle, wintypes.HWND(-1), x, y, width, height, 0x0010)  # no activate
+        if focus and shape == "bar":
+            user32.keybd_event(0xE8, 0, 0, None)  # see hands.focus
+            user32.keybd_event(0xE8, 0, 2, None)
+            user32.SetForegroundWindow(handle)
+            self._float.evaluate_js("App.focusBar()")
+
+    def _ready(self, hidden: bool) -> None:
+        """Runs once the windows exist."""
+        for window in (self._main, self._float):
+            window.events.loaded.wait(30)
+        handle = self._handle()
+        user32.ShowWindow(handle, 0)  # the taskbar only notices the new style when the window reappears
+        user32.SetWindowLongW(handle, -20, user32.GetWindowLongW(handle, -20) & ~0x40000 | 0x80)  # no taskbar button
+        user32.ShowWindow(handle, 4)
+        screen.dwmapi.DwmSetWindowAttribute(handle, 33, ctypes.byref(ctypes.c_int(2)), 4)  # rounded corners on Windows 11
+        self.hide_bar()
+        self._tray()
+        self._keys.set({name: self._settings[name] for name in self._keys.actions})
+        for name, spare in SPARE_KEYS.items():
+            for keys in spare:  # another app has the usual shortcut, so take the next free one
+                if name in self._keys.problems and self._settings[name] in spare:
+                    self.save_setting(name, keys)
+        self._push(keyProblems=self._keys.problems)
+        if not hidden or not models.installed():
+            self._main.show()
+        self._worker.submit(apps.load_apps)  # so the first "open…" is quick
+        while not self._quitting:
+            time.sleep(60)
+            self._worker.submit(self._engine.rest)
+
+    def _tray(self) -> None:
+        import clr
+        clr.AddReference("System.Windows.Forms")
+        clr.AddReference("System.Drawing")
+        from System import Action
+        from System.Drawing import Icon
+        from System.Windows.Forms import ContextMenuStrip, MouseButtons, NotifyIcon
+
+        def later(work):  # menu clicks arrive on the window thread, which must not wait for the page
+            return lambda *_: threading.Thread(target=work, daemon=True).start()
+
+        def build():
+            icon, menu = NotifyIcon(), ContextMenuStrip()
+            for label, work in (("Ask Caret", self.show_bar), ("Open Caret", self.show_main), ("Quit", self.quit)):
+                menu.Items.Add(label).Click += later(work)
+            icon.Icon, icon.Text, icon.ContextMenuStrip, icon.Visible = Icon(str(WEB / "caret.ico")), "Caret", menu, True
+            icon.MouseClick += lambda _, event: later(self.show_main)() if event.Button == MouseButtons.Left else None
+            self._main.events.closed += lambda: icon.Dispose()
+            self._icon = icon
+        self._main.native.Invoke(Action(build))
+
+    def _closing(self) -> bool:
+        if not self._quitting:
+            self._main.hide()  # keep running in the tray
+        return self._quitting
+
+
+class Hotkeys:
+    """Global shortcuts. Windows delivers them to the thread that asked, so they get their own."""
+
+    NAMED = {"space": 0x20, "escape": 0x1B, "enter": 0x0D, "tab": 0x09, "backspace": 0x08, "end": 0x23, **{f"f{n}": 0x6F + n for n in range(1, 13)}}
+    HELD = {"alt": 1, "ctrl": 2, "shift": 4}
+
+    def __init__(self, actions: dict):
+        self.actions, self.problems, self._wanted = actions, [], {}
+        self._done, self._thread = threading.Event(), None
+
+    def set(self, wanted: dict[str, str]) -> None:
+        self._wanted = wanted
+        self._done.clear()
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._loop, daemon=True)
+            self._thread.start()
+        else:
+            user32.PostThreadMessageW(self._thread.native_id, 0x8000, 0, 0)
+        self._done.wait(3)
+
+    @classmethod
+    def parse(cls, keys: str) -> tuple[int, int] | None:
+        *held, last = keys.split("+")
+        code = cls.NAMED.get(last) or (ord(last.upper()) if len(last) == 1 and last.isascii() and last.isalnum() else None)
+        if code is None or not set(held) <= set(cls.HELD) or not {"ctrl", "alt"} & set(held):
+            return None
+        return sum(cls.HELD[name] for name in set(held)), code
+
+    def _loop(self) -> None:
+        self._register()
+        message = wintypes.MSG()
+        while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+            if message.message == 0x8000:
+                self._register()
+            elif message.message == 0x0312:
+                threading.Thread(target=list(self.actions.values())[message.wParam], daemon=True).start()
+
+    def _register(self) -> None:
+        self.problems = []
+        for number, name in enumerate(self.actions):
+            user32.UnregisterHotKey(None, number)
+        for number, name in enumerate(self.actions):
+            keys = self.parse(self._wanted.get(name, ""))
+            if keys is None or not user32.RegisterHotKey(None, number, keys[0] | 0x4000, keys[1]):
+                self.problems.append(name)
+        self._done.set()
+
+
+def _starts_with_windows() -> bool:
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+            return bool(winreg.QueryValueEx(key, "Caret")[0])
+    except OSError:
+        return False
+
+
+def start(hidden: bool = False) -> int:
+    # A second launch asks the running copy to open its window, then exits.
+    wake = kernel32.CreateEventW(None, False, False, "Local\\CaretOpen")
+    if ctypes.get_last_error() == 183:
+        kernel32.SetEvent(wake)
+        return 0
+    runtime.HOME.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(filename=runtime.HOME / "caret.log", filemode="w", level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s")
+    api = Api()
+    page = (WEB / "index.html").as_uri()
+    api._main = webview.create_window("Caret", page + "#main", js_api=api, width=1040, height=720, min_size=(560, 480), hidden=True)
+    api._float = webview.create_window("Caret bar", page + "#float", js_api=api, x=-32000, y=-32000, width=680, height=330, min_size=(100, 40), frameless=True, easy_drag=False, on_top=True, focus=False)
+    api._main.events.closing += api._closing
+
+    def listen():
+        while True:
+            kernel32.WaitForSingleObject(wake, 0xFFFFFFFF)
+            api.show_main()
+    threading.Thread(target=listen, daemon=True).start()
+    webview.start(api._ready, (hidden,), icon=str(WEB / "caret.ico"))
+    api._engine.close()
+    os._exit(0)  # don't wait for a download or a model that is still answering
