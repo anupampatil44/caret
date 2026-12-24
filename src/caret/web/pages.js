@@ -28,12 +28,10 @@ function pageHead(title, detail, action) {
 }
 
 function shortcut(keys) {
-  const names = { ctrl: "Ctrl", alt: "Alt", shift: "Shift", space: "Space", escape: "Esc", enter: "Enter", tab: "Tab", backspace: "Backspace", end: "End" };
-  return keys.split("+").map((key) => h("kbd", null, names[key] || key.toUpperCase()));
+  return keys.split("+").map((key) => h("kbd", null, key[0].toUpperCase() + key.slice(1)));
 }
 
 function keyNotice(app) {
-  if (app.state.keyRefused) return notice("warn", "alert", "That shortcut can't be used", "It's taken, or it needs at least two of Ctrl, Alt and Shift. Caret kept the one you had.");
   return app.state.keyProblems.length > 0 && notice("warn", "alert", "A shortcut isn't working", "Another app already uses it. Pick a different one in Settings.",
     app.state.page !== "settings" && button("Open Settings", { onClick: () => app.go("settings") }));
 }
@@ -83,8 +81,9 @@ function activityPage(app) {
   draw();
   return [
     pageHead("Activity", "Everything Caret has done. This list is kept only on this PC.",
-      button("Export", { iconName: "export", onClick: async () => app.set({ note: await app.api.export_history() }), disabled: !state.runs.length })),
-    state.note && notice("private", "check", state.note, "Each entry carries a fingerprint of the one before, so edits show."),
+      button("Export", { iconName: "export", onClick: async () => app.set(await app.api.export_history()), disabled: !state.runs.length })),
+    state.note && (state.noteBad ? notice("error", "alert", state.note, "Check that the folder is there and has room, then try again.")
+      : notice("private", "check", state.note, "Each entry carries a fingerprint of the one before, so edits show.")),
     h("div", { class: "toolbar" }, searchBox("Search tasks and apps", state.search, (value) => { state.search = value; draw(); }),
       segmented("filter", "Status", [["all", "All"], ["done", "Done"], ["stopped", "Stopped"], ["failed", "Failed"]], state.filter, (value) => app.set({ filter: value }))),
     results,
@@ -214,8 +213,8 @@ function settingsPage(app) {
     pageHead("Settings"),
     keyNotice(app),
     group("General",
-      row("Open Caret", "Works from any app. Click to change.", keyRecorder(app, "open_keys")),
-      row("Stop everything", "Stops the current task at once. Click to change.", keyRecorder(app, "stop_keys")),
+      row("Open Caret", "Works from any app. Click the keys to change them.", keyRecorder(app, "open_keys")),
+      row("Stop everything", "Stops the current task at once. Click the keys to change them.", keyRecorder(app, "stop_keys")),
       row("Theme", null, themes),
       row("Start with Windows", "Caret waits quietly in the tray.", toggle("Start with Windows", startup, (value) => app.api.set_startup(value), "startup"))),
     group("Approvals",
@@ -267,19 +266,45 @@ function memoryGroup(app) {
       button("Forget", { kind: "danger", disabled: nothing, onClick: () => app.api.forget() })));
 }
 
+// Shows a shortcut and changes it. What is being pressed lives in App.state, so a redraw in the middle loses nothing.
 function keyRecorder(app, name) {
-  const node = h("button", { type: "button", class: "keys", "data-key": name, "aria-label": `Change shortcut, now ${app.state.settings[name]}`,
-    onclick: () => { node.replaceChildren("Press the new keys"); node.dataset.recording = "1"; },
-    onblur: () => { if (node.dataset.recording) app.render(); },
-    onkeydown: (event) => {
-      if (!node.dataset.recording || event.key === "Tab") return;
-      event.preventDefault();
-      const last = { Space: "space", Escape: "escape", Enter: "enter", Backspace: "backspace", End: "end" }[event.code] || (/^(Key|Digit)(.)$/.exec(event.code) || [])[2]?.toLowerCase() || (/^F\d+$/.test(event.code) ? event.code.toLowerCase() : "");
-      if (!last || !(event.ctrlKey || event.altKey)) return;
-      delete node.dataset.recording;
-      app.setting(name, [event.ctrlKey && "ctrl", event.altKey && "alt", event.shiftKey && "shift", last].filter(Boolean).join("+"));
-    } }, shortcut(app.state.settings[name]));
-  return node;
+  const { recording, keyNote, settings, keyDefaults } = app.state;
+  const mine = recording?.name === name && recording, keys = settings[name];
+  const note = mine ? { text: mine.note } : keyNote?.name === name ? keyNote : {};
+  return h("div", { class: "key-picker" },
+    h("div", { class: "key-line" },
+      !mine && keys !== keyDefaults[name] && button("Reset", { onClick: () => app.api.reset_keys(name), focusKey: `reset-${name}` }),
+      h("button", { type: "button", class: `keys${mine ? " is-recording" : ""}`, "data-key": name, "aria-label": mine ? null : `Change shortcut, now ${keys}`, onclick: () => recordKeys(app, name) },
+        !mine ? shortcut(keys) : mine.held.length ? [shortcut(mine.held.join("+")), h("span", null, "+ …")] : h("span", null, "Press the new keys"))),
+    mine && !note.text ? h("p", { class: "key-note", role: "status" }, "Hold Ctrl, Alt or Shift, then press another key. Esc cancels.")
+      : note.text && h("p", { class: `key-note${note.bad ? " is-bad" : ""}`, role: "status" }, note.text));
+}
+
+function recordKeys(app, name) {
+  const mine = { name, held: [], note: "" }, off = new AbortController();
+  const listen = (kind, work) => window.addEventListener(kind, (event) => app.state.recording === mine ? work(event) : off.abort(), { capture: true, signal: off.signal });
+  const show = (changes) => { Object.assign(mine, changes); app.render(); };
+  const paused = app.api.pause_keys();
+  const end = (then, text = "") => { off.abort(); app.set({ recording: null, keyNote: { name, text, bad: true } }); paused.then(then); };
+  const cancel = (text) => end(() => app.api.resume_keys(), text);
+  const held = (event) => [event.ctrlKey && "ctrl", event.altKey && "alt", event.shiftKey && "shift", event.metaKey && "win"].filter(Boolean);
+  app.set({ recording: mine, keyNote: null });
+  listen("keydown", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat) return;
+    const keys = held(event);
+    if (["Control", "Alt", "AltGraph", "Shift", "Meta"].includes(event.key)) show({ held: keys, note: "" });
+    else if (event.key === "Escape" && !keys.length) cancel();
+    else end(() => app.api.record_keys(name, keys, event.keyCode));  // in WebView2 this is Windows' own number for the key
+  });
+  listen("keyup", (event) => {
+    event.preventDefault();
+    const keys = held(event), alone = mine.held.length > 0 && !keys.length;
+    show({ held: keys, note: alone ? "Only the held keys arrived. Press another key with them. If you did, another app uses that shortcut, so try a different one." : mine.note });
+  });
+  listen("blur", (event) => { if (event.target === window) cancel(mine.held.length ? "Another app opened when you pressed that, so it may use that shortcut. Try a different one." : ""); });
+  listen("click", () => cancel());
 }
 
 function setupWindow(app) {

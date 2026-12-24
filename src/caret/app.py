@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import json
 import logging
@@ -25,6 +26,7 @@ from caret.screen import kernel32, user32
 
 WEB = Path(__file__).parent / "web"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+APPROVED_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"  # where Task Manager and Windows Settings turn startup apps off
 SUGGESTIONS = ["Open Notepad and write hello", "Open Calculator and work out 45 times 12", "Turn on dark mode"]
 # Not Ctrl+Alt first: dictation apps often react to those two keys alone, and Windows can't tell us so.
 SPARE_KEYS = {"open_keys": ["alt+shift+space", "ctrl+alt+enter", "ctrl+alt+k"], "stop_keys": ["alt+shift+backspace", "ctrl+alt+backspace", "ctrl+alt+end"]}
@@ -64,6 +66,7 @@ class Api:
     def state(self) -> dict:
         return {"version": __version__, "settings": self._settings, "startup": _starts_with_windows(), "suggestions": SUGGESTIONS, "runs": store.history()[::-1][:200],
                 "current": self._current, "installed": models.installed(), "models": self._models(), "card": self._card(), "keyProblems": self._keys.problems,
+                "keyDefaults": {name: store.DEFAULTS[name] for name in self._keys.actions},
                 "choices": self._choices, "apps": self._apps}
 
     def _push(self, **changes) -> None:
@@ -211,21 +214,53 @@ class Api:
     # Settings ----------------------------------------------------------------
 
     def save_setting(self, key: str, value) -> None:
-        before = self._settings[key]
         store.save(key, value)
         self._settings = store.settings()
         if key == "gpu":
             self._engine.device = "auto" if value else None
             self._worker.submit(self._engine.close)
-        refused = False
-        if key in self._keys.actions:
-            other = next(self._settings[name] for name in self._keys.actions if name != key)
-            self._keys.set({name: self._settings[name] for name in self._keys.actions})
-            if refused := value != before and (key in self._keys.problems or value == other):  # keep the one that worked
-                store.save(key, before)
+        self._push(settings=self._settings)
+
+    def pause_keys(self) -> None:
+        """Lets the page see every key while the user presses new ones. If the page never says it has finished, the shortcuts come back by themselves."""
+        def late():
+            self.resume_keys()
+            self._push(recording=None)
+        self._late.cancel()
+        if self._current and self._current["status"] in {"working", "asking"}:
+            return  # Stop must work during a task
+        self._keys.set({})
+        self._late = threading.Timer(20, late)
+        self._late.daemon = True
+        self._late.start()
+
+    def resume_keys(self) -> None:
+        self._late.cancel()
+        self._keys.set({name: self._settings[name] for name in self._keys.actions})
+
+    def record_keys(self, name: str, held: list[str], code: int) -> None:
+        last = next((key for key, number in Hotkeys.KEYS.items() if number == code), "")
+        self._use_keys(name, "+".join([*held, last]))
+
+    def reset_keys(self, name: str) -> None:
+        self._use_keys(name, store.DEFAULTS[name])
+
+    def _use_keys(self, name: str, keys: str) -> None:
+        """Saves a shortcut only if it works, and tells the page what happened."""
+        label, wanted = Hotkeys.label(keys), {name: self._settings[name] for name in self._keys.actions}
+        problem = Hotkeys.refuse(keys)
+        if not problem and Hotkeys.parse(keys) in [Hotkeys.parse(used) for other, used in wanted.items() if other != name]:
+            problem = f"{label} is already Caret's other shortcut. Try a different key."
+        if not problem:
+            self._keys.set({**wanted, name: keys})
+            if name in self._keys.problems:
+                problem = f"Another app already uses {label}. Try a different key."
+            else:
+                store.save(name, keys)
                 self._settings = store.settings()
-                self._keys.set({name: self._settings[name] for name in self._keys.actions})
-        self._push(settings=self._settings, keyProblems=self._keys.problems, keyRefused=refused)
+        self.resume_keys()
+        note = problem or ("" if len(keys.split("+")) > 2 else f"Saved. Other apps won't get {label} while Caret is running.")
+        self._push(settings=self._settings, keyProblems=self._keys.problems, keyNote={"name": name, "text": note, "bad": bool(problem)})
 
     def forget(self) -> None:
         for key in ("defaults", "names", "declined"):
@@ -246,13 +281,17 @@ class Api:
             if on:
                 command = f'"{sys.executable}"' if getattr(sys, "frozen", False) else f'"{Path(sys.executable).with_name("pythonw.exe")}" -m caret'
                 winreg.SetValueEx(key, "Caret", 0, winreg.REG_SZ, command + " --hidden")
+                with contextlib.suppress(OSError), winreg.OpenKey(winreg.HKEY_CURRENT_USER, APPROVED_KEY, 0, winreg.KEY_SET_VALUE) as approved:
+                    winreg.DeleteValue(approved, "Caret")
             elif _starts_with_windows():
                 winreg.DeleteValue(key, "Caret")
         self._push(startup=_starts_with_windows())
 
-    def export_history(self) -> str:
-        path = store.export(actions.personal_folders()["downloads"])
-        return f"Saved {path.name} in Downloads."
+    def export_history(self) -> dict:
+        try:
+            return {"note": f"Saved {store.export(actions.personal_folders()['downloads']).name} in Downloads.", "noteBad": False}
+        except OSError:
+            return {"note": "The file couldn't be saved in Downloads.", "noteBad": True}
 
     def delete_history(self) -> None:
         store.delete_history()
@@ -349,6 +388,11 @@ class Api:
 
     # Windows -----------------------------------------------------------------
 
+    def title_bar(self, dark: bool) -> None:
+        """Without this it follows Windows, even when Caret's own theme is different."""
+        if self._main:
+            screen.dwmapi.DwmSetWindowAttribute(int(self._main.native.Handle.ToInt64()), 20, ctypes.byref(ctypes.c_int(dark)), 4)
+
     def resize(self, height: int) -> None:
         self._height = max(60, min(int(height), 900))
         if self._shown:
@@ -369,6 +413,7 @@ class Api:
             window.destroy()
 
     _height, _shape, _shown, _offered = 330, "bar", False, (models.RECOMMENDED, "decide")
+    _late = threading.Timer(0, print)  # brings the shortcuts back, see pause_keys
     _choices, _apps = [], []
 
     def _handle(self) -> int:
@@ -401,12 +446,12 @@ class Api:
         screen.dwmapi.DwmSetWindowAttribute(handle, 33, ctypes.byref(ctypes.c_int(2)), 4)  # rounded corners on Windows 11
         self.hide_bar()
         self._tray()
-        self._keys.set({name: self._settings[name] for name in self._keys.actions})
+        self.resume_keys()
         for name, spare in SPARE_KEYS.items():
             for keys in spare:  # another app has the usual shortcut, so take the next free one
                 if name in self._keys.problems and self._settings[name] in spare:
-                    self.save_setting(name, keys)
-        self._push(keyProblems=self._keys.problems)
+                    self._use_keys(name, keys)
+        self._push(keyProblems=self._keys.problems, keyNote=None)
         if not hidden or not models.installed():
             self.show_main()
         self._worker.submit(self._look_at_apps)  # also makes the first "open…" quick
@@ -438,37 +483,57 @@ class Api:
     def _closing(self) -> bool:
         if not self._quitting:
             self._main.hide()  # keep running in the tray
+            threading.Thread(target=self.resume_keys, daemon=True).start()
         return self._quitting
 
 
 class Hotkeys:
     """Global shortcuts. Windows delivers them to the thread that asked, so they get their own."""
 
-    NAMED = {"space": 0x20, "escape": 0x1B, "enter": 0x0D, "tab": 0x09, "backspace": 0x08, "end": 0x23, **{f"f{n}": 0x6F + n for n in range(1, 13)}}
+    # No Tab or Escape: Windows needs them with every held key.
+    # shortcut: the signs are named as on a US keyboard, ask Windows for the names if that confuses people.
+    KEYS = {"space": 0x20, "enter": 0x0D, "backspace": 0x08, "insert": 0x2D, "delete": 0x2E, "home": 0x24, "end": 0x23, "page up": 0x21, "page down": 0x22, "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28,
+            "pause": 0x13, "scroll lock": 0x91, ";": 0xBA, "=": 0xBB, ",": 0xBC, "-": 0xBD, ".": 0xBE, "/": 0xBF, "`": 0xC0, "[": 0xDB, "\\": 0xDC, "]": 0xDD, "'": 0xDE,
+            **{f"f{n}": 0x6F + n for n in range(1, 25)}, **{f"num {n}": 0x60 + n for n in range(10)}, **{key: ord(key.upper()) for key in "abcdefghijklmnopqrstuvwxyz0123456789"}}
+    EXTRA = {f"f{n}" for n in range(13, 25)}  # only on special keyboards, so no app needs them
+    ONE_HELD = {"space", "pause", "scroll lock", *(f"f{n}" for n in range(1, 13) if n != 4)}  # enough with Ctrl or Alt alone
     HELD = {"alt": 1, "ctrl": 2, "shift": 4}
 
     def __init__(self, actions: dict):
         self.actions, self.problems, self._wanted = actions, [], {}
-        self._done, self._thread = threading.Event(), None
+        self._done, self._thread, self._lock = threading.Event(), None, threading.Lock()
 
     def set(self, wanted: dict[str, str]) -> None:
-        self._wanted = wanted
-        self._done.clear()
-        if self._thread is None:
-            self._thread = threading.Thread(target=self._loop, daemon=True)
-            self._thread.start()
-        else:
-            user32.PostThreadMessageW(self._thread.native_id, 0x8000, 0, 0)
-        self._done.wait(3)
+        with self._lock:
+            self._wanted = wanted
+            self._done.clear()
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._loop, daemon=True)
+                self._thread.start()
+            else:
+                user32.PostThreadMessageW(self._thread.native_id, 0x8000, 0, 0)
+            self._done.wait(3)
+
+    @staticmethod
+    def label(keys: str) -> str:
+        return "+".join(key.capitalize() for key in keys.split("+"))
+
+    @classmethod
+    def refuse(cls, keys: str) -> str:
+        """Why these keys can't be a shortcut and what to try, or nothing when they can."""
+        *held, last = keys.split("+")
+        if set(held) - set(cls.HELD):
+            return "Windows keeps shortcuts with the Windows key for itself. Try Ctrl, Alt or Shift."
+        if last not in cls.KEYS:
+            return "Caret can't use that key. Try a letter or a number, such as Alt+Shift+K."
+        if len(set(held)) > 1 or last in cls.EXTRA or (last in cls.ONE_HELD and set(held) & {"ctrl", "alt"}):
+            return ""
+        return f"Other apps need {cls.label(keys)}. Try {cls.label(f'alt+shift+{last}')}."
 
     @classmethod
     def parse(cls, keys: str) -> tuple[int, int] | None:
         *held, last = keys.split("+")
-        code = cls.NAMED.get(last) or (ord(last.upper()) if len(last) == 1 and last.isascii() and last.isalnum() else None)
-        # Two held keys at least, or Caret would take Ctrl+C or Alt+Tab away from every app.
-        if code is None or not set(held) <= set(cls.HELD) or len(set(held)) < 2:
-            return None
-        return sum(cls.HELD[name] for name in set(held)), code
+        return None if cls.refuse(keys) else (sum(cls.HELD[name] for name in set(held)), cls.KEYS[last])
 
     def _loop(self) -> None:
         self._register()
@@ -484,7 +549,9 @@ class Hotkeys:
         for number, name in enumerate(self.actions):
             user32.UnregisterHotKey(None, number)
         for number, name in enumerate(self.actions):
-            keys = self.parse(self._wanted.get(name, ""))
+            if name not in self._wanted:
+                continue  # paused
+            keys = self.parse(self._wanted[name])
             if keys is None or not user32.RegisterHotKey(None, number, keys[0] | 0x4000, keys[1]):
                 self.problems.append(name)
         self._done.set()
@@ -499,9 +566,15 @@ def _bring_forward(handle: int) -> None:
 def _starts_with_windows() -> bool:
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
-            return bool(winreg.QueryValueEx(key, "Caret")[0])
+            if not winreg.QueryValueEx(key, "Caret")[0]:
+                return False
     except OSError:
         return False
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, APPROVED_KEY) as key:
+            return not winreg.QueryValueEx(key, "Caret")[0][0] & 1  # an odd first byte means turned off
+    except (OSError, IndexError):
+        return True
 
 
 def check() -> int:

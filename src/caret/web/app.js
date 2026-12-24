@@ -8,7 +8,7 @@ const App = {
 
   async start() {
     this.api = window.pywebview.api;
-    this.state = { page: "home", search: "", filter: "all", step: 0, expanded: false, reads: null, stopping: false, chosen: false, job: null, jobError: "", checked: null, found: {}, keyRefused: false, note: "", ...await this.api.state() };
+    this.state = { page: "home", search: "", filter: "all", step: 0, expanded: false, reads: null, stopping: false, chosen: false, job: null, jobError: "", checked: null, found: {}, recording: null, keyNote: null, note: "", ...await this.api.state() };
     this.applyTheme();
     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => this.applyTheme());
     setInterval(() => this.tick(), 1000);
@@ -20,8 +20,10 @@ const App = {
   set(changes) {
     if (!this.state) return;
     if ("current" in changes) changes.stopping = false;
-    const before = this.state.page;
+    const before = this.state.page, downloading = this.state.job;
     Object.assign(this.state, changes);
+    // Progress comes four times a second. A full redraw would close an open list and lose a click that is half way.
+    if (downloading && changes.job && Object.keys(changes).length === 1) return document.querySelector(".job")?.replaceWith(jobNotice(this));
     if (changes.settings) this.applyTheme();
     if (this.state.page !== before) return this.go(this.state.page);
     this.render();
@@ -34,7 +36,7 @@ const App = {
   },
 
   go(page) {
-    Object.assign(this.state, { page, search: "", step: 0, reads: null, note: "" });
+    Object.assign(this.state, { page, search: "", step: 0, reads: null, note: "", recording: null, keyNote: null });
     this.render();
     const content = document.querySelector(".content");
     if (content) content.scrollTop = 0;
@@ -46,6 +48,7 @@ const App = {
     const wanted = this.state.settings.theme;
     const dark = wanted === "dark" || (wanted === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
     document.documentElement.dataset.theme = dark ? "dark" : "light";
+    if (!this.float) this.api.title_bar(dark);
   },
 
   view() {

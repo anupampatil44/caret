@@ -35,6 +35,7 @@ RUNS = [
 ]
 STATE = {
     "version": __version__, "settings": {**store.DEFAULTS, "ready": True, "defaults": {"browser": "Google Chrome"}, "names": {"journal": "Sticky Notes"}}, "startup": True, "suggestions": SUGGESTIONS, "runs": RUNS, "current": None, "installed": True, "card": CARD, "keyProblems": [],
+    "keyDefaults": {name: store.DEFAULTS[name] for name in ("open_keys", "stop_keys")},
     "apps": ["Google Chrome", "Microsoft Edge", "Outlook", "Media Player", "Spotify", "Notepad", "Sticky Notes"],
     "choices": [{"kind": "browser", "label": "Web browser", "windows": "Microsoft Edge", "apps": ["Google Chrome", "Microsoft Edge"]}, {"kind": "email", "label": "Email", "windows": "Outlook", "apps": ["Outlook"]},
                 {"kind": "music", "label": "Music", "windows": "Media Player", "apps": ["Media Player", "Spotify"]}, {"kind": "notes", "label": "Notes", "windows": "", "apps": ["Notepad", "Sticky Notes"]}],
