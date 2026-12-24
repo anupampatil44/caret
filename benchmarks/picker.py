@@ -47,13 +47,13 @@ def decider_prompt(case: dict) -> str:
 
 
 class Server:
-    def __init__(self, model: Path, device: str):
+    def __init__(self, model: Path, device: str, extra: list[str] | None = None):
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
         self.url = f"http://127.0.0.1:{port}"
         where = ["--device", "none", "-ngl", "0", "-t", "8"] if device == "cpu" else ["--device", "Vulkan1", "-ngl", "99"]
-        command = [str(HOME / "runtime/llama/llama-server.exe"), "-m", str(model), "--host", "127.0.0.1", "--port", str(port), "-c", "4096", "-np", "1", *where]
+        command = [str(HOME / "runtime/llama/llama-server.exe"), "-m", str(model), "--host", "127.0.0.1", "--port", str(port), "-c", "4096", "-np", "1", *where, *(extra or [])]
         self.log = open(HOME / "runtime/picker-server.log", "w", encoding="utf-8")
         started = time.perf_counter()
         self.process = subprocess.Popen(command, stdout=self.log, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
