@@ -20,7 +20,7 @@ import comtypes
 import webview
 
 from caret import __version__, actions, apps, lookup, models, runtime, screen, store
-from caret.agent import Ask, Task
+from caret.agent import Ask, Task, Typed
 from caret.screen import kernel32, user32
 
 WEB = Path(__file__).parent / "web"
@@ -170,10 +170,15 @@ class Api:
     def _ask(self, question: Ask) -> str:
         self._answered.clear()
         self._answer = "no"
-        self._current.update(status="asking", ask={"title": question.title, "facts": question.facts, "answers": question.answers, "no": question.no})
+        self._current.update(status="asking", ask={"title": question.title, "facts": question.facts, "answers": question.answers, "no": question.no, "box": question.box})
         self._push(current=self._current)
+        front = user32.GetForegroundWindow()
         self._place("pill")
+        if question.box:  # so the user can type straight away
+            _bring_forward(self._handle())
         self._answered.wait()
+        if question.box and front and user32.GetForegroundWindow() == self._handle():
+            user32.SetForegroundWindow(front)  # give the keyboard back
         self._current.update(status="working", ask=None)
         self._push(current=self._current)
         return self._answer
@@ -181,6 +186,13 @@ class Api:
     def answer(self, value: str) -> None:
         self._answer = str(value)
         self._answered.set()
+
+    def type_answer(self, text: str) -> None:
+        """The user's own words. Only for a question about what they meant, so typing can never give permission."""
+        text, asked = " ".join(str(text).split())[:300], (self._current or {}).get("ask")
+        if text and asked and asked["box"]:
+            self._answer = Typed(text)
+            self._answered.set()
 
     def stop(self) -> None:
         self._stop.set()

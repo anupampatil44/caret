@@ -21,6 +21,7 @@ from caret.picker import Choice, Model, choose
 from caret.screen import Control, Window
 
 MOST_CLICKS = 5  # per step
+MOST_QUESTIONS = 2  # about what the user meant: one, and one more when their own words are still unclear
 GUESS = "This is Caret's best guess at what you mean."
 FINISHED = ("Look at the task and what was done so far. Has the whole task been carried out?",
             "yes: what was done completes the task", "no: something in the task still has to be done")
@@ -39,6 +40,11 @@ class Ask:
     facts: list[tuple[str, str]]
     answers: list[tuple[str, str]]
     no: str = "No"
+    box: bool = False  # the user may type an answer instead. Never for permission
+
+
+class Typed(str):
+    """An answer in the user's own words. It says what they meant, and never gives permission."""
 
 
 @dataclass
@@ -60,11 +66,12 @@ class Confused(CannotDo):
     """Caret doesn't know what this means, so the user may get a question instead of an error.
 
     `words` might help in a web search. `name` means they are a name, which Caret can look up itself.
+    `answer` is what the user already typed when asked.
     """
 
-    def __init__(self, message: str, words: str = "", name: bool = False):
+    def __init__(self, message: str, words: str = "", name: bool = False, answer: str = ""):
         super().__init__(message)
-        self.words, self.name = words, name
+        self.words, self.name, self.answer = words, name, answer
 
 
 class Models(Protocol):
@@ -92,26 +99,26 @@ class Task:
         self.allowed: set[str] = set()
         self.said: list[str] = []
         self.opening: tuple[str, set[int]] | None = None
-        self.in_app = self.typed = self.guess = self.asked = self.from_web = False
-        self.original = " ".join(self.request.split())
+        self.in_app = self.typed = self.guess = self.settled = self.replaced = self.from_web = False
+        self.asked = 0
+        self.original = self.own = " ".join(self.request.split())  # `own` grows with the user's answers
         self.lesson: tuple[str, str] | None = None  # something worth remembering, and the app it means
 
     def run(self) -> Result:
         try:
-            try:
-                steps = self._steps()
-            except Confused as error:
-                picked = self._ask_back(error)  # the user read this in full before picking it
-                steps, self.request = [picked] if picked == self.request else None, picked
-                steps = steps or self._steps()
-            for number, step in enumerate(steps):
+            steps = self._understand()
+            several = len(steps) > 1
+            while steps:
                 self._check()
+                step, *left = steps
                 try:
                     finished = self._do(step)
                 except Confused as error:
-                    finished = self._do(self._ask_back(error))
+                    steps = self._understand(error, step if several else "")
+                    steps += [] if self.replaced else left
+                    continue
+                steps = left
                 if not finished:
-                    left = steps[number + 1 :]
                     self.said.append("Make the change there." + (f" I stopped before: {'; '.join(left)}." if left else ""))
                     break
             said = " ".join(self.said[-2:])
@@ -126,43 +133,116 @@ class Task:
 
     # When Caret is confused ----------------------------------------------------
 
-    def _ask_back(self, error: Confused) -> str:
-        """One question about what the user meant, and the answer they picked. It then runs like any other step."""
-        if self.asked:
+    def _understand(self, error: Confused | None = None, unclear: str = "") -> list[str]:
+        """The steps for the request, or for what the user says when asked about the `unclear` part of it."""
+        while True:  # ends because _ask_back only asks a few times
+            try:
+                return self._ask_back(error, unclear or self.request) if error else self._steps()
+            except Confused as again:
+                error = again
+
+    def _ask_back(self, error: Confused, unclear: str) -> list[str]:
+        """One question about what the user meant, and the steps for their answer. They then run like any other steps."""
+        if self.settled or self.asked >= MOST_QUESTIONS:
             raise CannotDo(str(error)) from error
-        self.asked, found = True, []
-        online = self.web_help in lookup.SERVICES
-        if error.words and not error.name:  # lost inside an app, where only the user can search for help
-            if online:
-                self._browser(error, error.words, str(error))
-            raise CannotDo(str(error)) from error
-        words = lookup.sendable(error.words, self.original) if online and error.name and not self._is_file(error.words) else ""
-        if words and not (found := self._look_up(error, words)):
-            self._browser(error, words, f"I couldn't find out what “{words}” is.")
+        self.asked += 1
+        if error.answer:  # asked which one, they said something else
+            return self._in_their_words(error.answer, str(error), error, unclear, {})
+        lost = bool(error.words and not error.name)  # inside an app, where only the user can help
+        online, found, question, answers = self.web_help in lookup.SERVICES, [], str(error) if lost else "", []
+        words = error.words if online and lost else lookup.sendable(error.words, self.original) if online and error.name and not self._is_file(error.words) else ""
+        if words and not lost and not (found := self._look_up(error, words)):
+            question = f"I couldn't find out what “{words}” is. What did you mean?"
         self.from_web = bool(found)
-        try:
-            question, answers = planner.clarify(self.models.write(), self.request, apps.allowed_names(), found)
-        except planner.ModelError:
-            question, answers = "", []
-        self._check()
-        answers = good_answers(self.request, answers, found)
-        browser = [("browser", "Search in my browser")] if found else []
+        if not question:
+            try:
+                question, answers = planner.clarify(self.models.write(), self.request, apps.allowed_names(), found)
+            except planner.ModelError:
+                pass
+            self._check()
+            question, answers = good_question(question, words if found else ""), good_answers(self.request, answers, found)
         # Without a name to look up, it may be about the window the user was in.
         here = [(self.request, f"It's something in {app_name(self.window)}")] if self.window and not error.words else []
-        if not answers and not here:
-            if browser:
-                self._browser(error, words, f"I couldn't find out what “{words}” is.")
-            raise CannotDo(str(error)) from error
-        facts = [("You said", self.request), *([("Looked up", f"“{words}” with {lookup.SERVICES[self.web_help]}")] if found else [])]
-        choice = self.ask(Ask(good_question(question, words if found else ""), facts, [*((answer, answer[0].upper() + answer[1:]) for answer in answers), *here, *browser], "None of these"))
+        offered = dict([*((answer, answer[0].upper() + answer[1:]) for answer in answers), *here, *([("browser", "Search in my browser")] if words else [])])
+        looked = ("Looked up", f"“{words}” with {lookup.SERVICES[self.web_help]}") if found else ("Words to send", words)
+        choice = self._ask_meaning(question, [("You said", self.request), *([looked] if words else [])], list(offered.items()))
+        if isinstance(choice, Typed):
+            return self._in_their_words(choice, question, error, unclear, offered)
+        return self._picked(choice, error, offered)
+
+    def _ask_meaning(self, question: str, facts: list[tuple[str, str]], answers: list[tuple[str, str]]) -> str:
+        """The answer the user picked, or `Typed` when they used their own words."""
+        choice = self.ask(Ask(question, facts, answers, "Cancel", box=True))
         self._check()
-        if choice == "browser":
-            self._search_browser(error, words)
-        if choice not in [*answers, *(value for value, _ in here)]:
-            raise CannotDo("Nothing was done. Try saying it another way.")
-        if opening := _OPENING.fullmatch(choice):
-            self._explained(opening[1])
+        if isinstance(choice, Typed):
+            self.own += f" {choice}"
+            self.tell(f"You answered “{choice}” to “{question}”", "You", "")
+        if choice == "no" or (isinstance(choice, Typed) and _CANCEL.fullmatch(choice)):
+            raise Stopped
         return choice
+
+    def _picked(self, choice: str, error: Confused, offered: dict[str, str]) -> list[str]:
+        if choice not in offered:
+            raise CannotDo("Nothing was done. Try saying it another way.")
+        if choice == "browser":
+            self._search_browser(error, error.words)
+        self.settled = True
+        if choice == self.request:  # it's about the window they were in
+            return [choice]
+        self.own += f" {choice}"  # they read this in full before picking it
+        return self._instead_do(choice)
+
+    def _in_their_words(self, answer: str, question: str, error: Confused, unclear: str, offered: dict[str, str]) -> list[str]:
+        """The steps for a typed answer: one of those offered, a new request, or what was missing from the unclear one."""
+        self.replaced = bool(re.search(r"\b(?:just|only|instead)\b", answer, re.IGNORECASE))
+        text = _LEAD_IN.sub("", answer).strip(" .!") or answer
+        if _LOOK_IT_UP.fullmatch(text):
+            self._search_browser(error, error.words or self.request)
+        same = [value for value, label in offered.items() if text.casefold() in {value.casefold(), label.casefold()}]
+        if not same and offered and _YES.fullmatch(text) and (len(offered) == 1 or question.startswith("Did you mean")):
+            same = list(offered)  # the likeliest comes first
+        if same:
+            return self._picked(same[0], error, offered)
+        if is_command(text):
+            return self._instead_do(text)
+        if not any(value.casefold().startswith(f"search {text.casefold()} ") for value in offered) and (opening := opening_with(unclear, text)):
+            return self._instead_do(opening)
+        fitting = [value for value, label in offered.items() if fits(text, label)]
+        if len(fitting) == 1 or (fitting and self.from_web):  # answers from the web can only open or search
+            return self._picked(fitting[0], error, offered)
+        if error.words and not error.name:
+            return [f"click {text}"]
+        if self.from_web:  # they described the name. The model stays out of it, because the question may repeat words from the web
+            return self._instead_do(f"search google for {error.words} {text}")
+        request = planner.reword(self.models.write(), unclear, question, text)
+        self._check()
+        steps = self._instead_do(request)
+        self.guess = True  # the model put it together, so changing something needs a yes
+        return steps
+
+    def _instead_do(self, request: str) -> list[str]:
+        self.request = request
+        if opening := _OPENING.fullmatch(request):
+            self._explained(opening[1])
+        return self._steps()
+
+    def _which(self, job: actions.Question) -> str:
+        """The item the user picked, or named by part of its name or folder."""
+        text, options = job.text, list(job.options)
+        while self.asked < MOST_QUESTIONS:
+            choice = self._ask_meaning(text, [], [(option, option) for option in options])
+            if not isinstance(choice, Typed):
+                if choice not in options:
+                    raise Stopped
+                return choice
+            fitting = [option for option in options if option.casefold() == choice.casefold()] or [option for option in options if fits(choice, option)]
+            if len(fitting) == 1:
+                return fitting[0]
+            if not fitting and (is_command(choice) or "\\" not in options[0]):  # they mean something that isn't in the list
+                raise Confused(job.text, answer=choice)
+            self.asked += 1
+            text, options = "I can't tell which one that is. Which of these?", fitting or options
+        raise CannotDo("I still can't tell which one you mean, so I did nothing.")
 
     def _look_up(self, error: Confused, words: str) -> list[str]:
         """Searches the web by itself. `words` is all that is sent, and Activity shows it."""
@@ -185,13 +265,6 @@ class Task:
             return bool(actions._find(name, list(actions.personal_folders().values()), seconds=1))
         except actions.ActionError:  # too many files to be sure
             return False
-
-    def _browser(self, error: Confused, words: str, why: str) -> NoReturn:
-        choice = self.ask(Ask(why, [("Words to send", words)], [("browser", "Search in my browser")]))
-        self._check()
-        if choice == "browser":
-            self._search_browser(error, words)
-        raise CannotDo(str(error)) from error
 
     def _search_browser(self, error: Confused, words: str) -> NoReturn:
         actions.web_search(words).run()
@@ -310,10 +383,7 @@ class Task:
                 raise
             if not isinstance(job, actions.Question):
                 break
-            choice = self.ask(Ask(job.text, [], [(option, option) for option in job.options]))
-            self._check()
-            if choice not in job.options:
-                raise Stopped
+            choice = self._which(job)
             self._explained(choice)
             step = re.sub(re.escape(job.name), lambda _: f'"{choice}"', step, count=1, flags=re.IGNORECASE)
         else:
@@ -403,7 +473,7 @@ class Task:
             choice = choose(model, step, window.title, lines, done) if model else Choice("act", exact)
             self._check()
             if choice.kind == "ask":
-                raise CannotDo("I'm not sure which item you mean. Say its exact name and try again.")
+                raise Confused("I'm not sure which item you mean. What is it called on screen?", f"how to {step} in {app_name(window)}")
             if choice.index is None:
                 if done:
                     self.said.append("I couldn't tell if that finished it, so please check.")
@@ -575,7 +645,7 @@ class Task:
 
     def _from_user(self, text: str) -> None:
         """The language model may only pass on words the user gave it."""
-        if text.casefold() not in " ".join(self.request.split()).casefold():
+        if text.casefold() not in self.own.casefold():
             raise CannotDo("I wasn't sure what to type. Put the exact words in quotes.")
 
     def _told(self, message: str, app: str, read: str) -> None:
@@ -591,6 +661,40 @@ _OPENING = re.compile(r"(?:open|launch|start|run|fire up|pull up|bring up)(?: up
 _PERSONAL = re.compile(r"(?:open|launch|start|run|fire up|pull up|bring up|show me|go to) my ([\w .+-]+?)(?: app)?[.!?]*", re.IGNORECASE)
 _ON_SCREEN = re.compile(r"\b(?:(?:this|that|these|those)(?! (?:week|month|year|morning|afternoon|evening|weekend|pc|computer|laptop)\b)|here|(?:go )?back|next|previous|button|tab|menu|link|scroll)\b|zoom (?:in|out)", re.IGNORECASE)
 _CLICK = re.compile(r"(?:click|tap|select|choose|press) ", re.IGNORECASE)
+# Answers to a question about what was meant.
+_CANCEL = re.compile(r"(?:no(?:pe|thing| thanks| thank you)?|nah|cancel(?: (?:it|that|this))?|never ?mind|stop(?: it| that)?|forget (?:it|that|about it)|leave it|none(?: of (?:these|those|them))?"
+                     r"|neither|close|quit|exit)[.! ]*", re.IGNORECASE)
+_YES = re.compile(r"yes(?: please)?|yeah|yep|yup|correct|right|exactly|ok(?:ay)?|sure|that(?:'s| is)? (?:it|one|right)", re.IGNORECASE)
+_LEAD_IN = re.compile(r"^(?:(?:no|nah|sorry|oh|well|actually),\s*|(?:i mean|i meant|actually|just|only|please),?\s+)+", re.IGNORECASE)
+_LOOK_IT_UP = re.compile(r"(?:google|search(?: for)?|look up) (?:it|that|this)(?: online)?|look (?:it|that|this) up(?: online)?", re.IGNORECASE)
+_FILLER = set("the a an my one in on from of to file folder called named it that this app please".split())
+
+
+def is_command(text: str) -> bool:
+    """True when a typed answer begins with something Caret can do, so it's a request of its own and not a missing detail."""
+    first = re.split(r",|\b(?:and|then)\b", text, maxsplit=1)[0].strip()
+    try:
+        return bool(recipe(first) or _CLICK.match(first) or _OPENING.fullmatch(first) or actions.plan(first, part=True))
+    except actions.ActionError:
+        return True  # understood, but that file isn't there
+
+
+def opening_with(request: str, name: str) -> str:
+    """"open my email in chrome" and "gmail" as "open gmail in chrome", when that is something Caret can open."""
+    if not _OPENING.fullmatch(request) and any(action.search(request) for action in planner._ACTIONS):
+        return ""  # "delete it" and "chrome" isn't about opening Chrome
+    browser = re.search(rf" (?:in|on|with|using) (?:{actions._BROWSER})$", request, re.IGNORECASE)
+    opening = f"open {name}{browser[0] if browser and not re.search(actions._BROWSER, name, re.IGNORECASE) else ''}"
+    try:
+        return opening if isinstance(actions.plan(opening), actions.Plan) else ""
+    except actions.ActionError:
+        return ""
+
+
+def fits(text: str, option: str) -> bool:
+    """True when every word that says something is part of the option, such as "the one in documents" for a path."""
+    words = set(re.findall(r"\w+", text.casefold())) - _FILLER
+    return bool(words) and all(word in option.casefold() for word in words)
 
 
 def good_question(question: str, words: str) -> str:
