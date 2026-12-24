@@ -23,6 +23,41 @@ def test_every_default_and_spare_shortcut_is_valid():
         assert all(Hotkeys.parse(keys) for keys in spare)
 
 
+def test_a_shortcut_another_app_had_for_a_moment_comes_back(monkeypatch):
+    """With Windows' real shortcuts, on keys that ordinary keyboards don't have."""
+    store.save("open_keys", "ctrl+alt+shift+f23")
+    store.save("stop_keys", "ctrl+alt+shift+f24")
+    api, other, told = Api(), Hotkeys({"theirs": lambda: None}), []
+    monkeypatch.setattr(api, "_push", lambda **changes: told.append(changes))
+
+    def free(key):
+        other.set({"theirs": f"ctrl+alt+shift+{key}"})
+        taken = bool(other.problems)
+        other.set({})
+        return not taken
+    try:
+        other.set({"theirs": "ctrl+alt+shift+f23"})
+        api.resume_keys()
+        api._keep_keys()
+        api._keep_keys()
+        assert told == [{"keyProblems": ["open_keys"]}]  # said once
+        other.set({})
+        api._keep_keys()
+        assert told[1:] == [{"keyProblems": []}] and not free("f23") and not free("f24")
+        api._keys.set({})  # let go, with nothing left to bring them back
+        assert free("f23") and free("f24")
+        api._keep_keys()
+        assert not free("f23") and not free("f24")
+        api.pause_keys()  # the user is changing one
+        api._keep_keys()
+        assert free("f23") and free("f24")
+    finally:
+        api._late.cancel()
+        api._keys.set({})
+        other.set({})
+        api._worker.shutdown()
+
+
 def test_forget_clears_everything_remembered_and_nothing_else(monkeypatch):
     memory.save("My email is Gmail.\nmy cat is called Tom")
     for key, value in {"declined": ["Always use Firefox for websites."], "understood": {"my cat is called Tom": ["", "", ""]}, "theme": "dark"}.items():

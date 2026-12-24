@@ -59,6 +59,7 @@ class Api:
         self._undo: list = []
         self._busy = threading.Lock()  # one task or model change at a time
         self._keys = Hotkeys({"open_keys": self.show_bar, "stop_keys": self.stop})
+        self._told_problems: list[str] = []
         self._main = self._float = None
         self._quitting = False
         self._drawn = threading.Event()  # the bar's page answered after drawing a frame
@@ -288,6 +289,16 @@ class Api:
     def resume_keys(self) -> None:
         self._late.cancel()
         self._keys.set({name: self._settings[name] for name in self._keys.actions})
+
+    def _keep_keys(self) -> None:
+        """Another app can have a shortcut for just a moment, so ask for them again now and then, and say so while one is missing."""
+        if self._late.is_alive():
+            return  # the user is changing one
+        self.resume_keys()
+        if self._keys.problems != self._told_problems:
+            self._told_problems = self._keys.problems
+            log.warning("shortcuts another app has: %s", ", ".join(self._told_problems) or "none any more")
+            self._push(keyProblems=self._told_problems)
 
     def record_keys(self, name: str, held: list[str], code: int) -> None:
         last = next((key for key, number in Hotkeys.KEYS.items() if number == code), "")
@@ -599,6 +610,7 @@ class Api:
         self._worker.submit(self._look_at_apps)  # also makes the first "open…" quick
         while not self._quitting:
             time.sleep(15)
+            self._keep_keys()
             self._worker.submit(self._engine.rest)
 
     def _tray(self) -> None:
