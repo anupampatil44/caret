@@ -20,7 +20,7 @@ from pathlib import Path
 import comtypes
 import webview
 
-from caret import __version__, actions, apps, lookup, models, runtime, screen, store
+from caret import __version__, account, actions, apps, lookup, models, runtime, screen, store
 from caret.agent import Ask, Task
 from caret.screen import kernel32, user32
 
@@ -67,7 +67,7 @@ class Api:
         return {"version": __version__, "settings": self._settings, "startup": _starts_with_windows(), "suggestions": SUGGESTIONS, "runs": store.history()[::-1][:200],
                 "current": self._current, "installed": models.installed(), "models": self._models(), "card": self._card(), "keyProblems": self._keys.problems,
                 "keyDefaults": {name: store.DEFAULTS[name] for name in self._keys.actions},
-                "choices": self._choices, "apps": self._apps}
+                "choices": self._choices, "apps": self._apps, "connected": bool(account.token())}
 
     def _push(self, **changes) -> None:
         for window in (self._main, self._float):
@@ -320,11 +320,27 @@ class Api:
         try:
             found = models.preview(str(name), job)
         except models.ModelError as error:
-            return {"error": str(error)}
+            return {"error": str(error), "other": getattr(error, "other", None)}
         self._found = {source.sha256: source for source in found.sources}
         files = [{"id": source.sha256, "file": Path(source.file).name, "size": source.size, "room": models.room(source)} for source in found.sources[:5]]
         return {"name": found.sources[0].repo, "link": f"{models.SITE}/{found.sources[0].repo}", "maker": found.maker, "madeFrom": found.made_from, "parameters": found.parameters,
-                "downloads": found.downloads, "likes": found.likes, "updated": found.updated, "license": found.sources[0].license, "problem": found.problem, "advice": found.advice, "files": files}
+                "downloads": found.downloads, "likes": found.likes, "updated": found.updated, "license": found.sources[0].license, "problem": found.problem, "advice": found.advice, "files": files,
+                "gate": found.gate, "gateText": account.SAY.get(found.gate, ""), "byHand": found.by_hand}
+
+    def connect(self, token: str) -> str:
+        """Saves a Hugging Face token. Returns what went wrong, or nothing."""
+        try:
+            account.connect(str(token))
+        except models.ModelError as error:
+            return str(error)
+        self._push(connected=True)
+        return ""
+
+    def disconnect(self) -> None:
+        def work():
+            account.disconnect()
+            self._push(connected=False)
+        self._job(work)
 
     def add_model(self, model: str, job: str) -> None:
         self._job(lambda: self._try_model(self._found[model], job))

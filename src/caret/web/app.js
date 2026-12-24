@@ -63,7 +63,7 @@ const App = {
     this.state.fresh = false;
     const active = document.activeElement;
     const focused = active && active.dataset ? active.dataset.key : null;
-    const typed = focused && active.matches("input[type=text], input[type=search]") ? active.value : null;
+    const typed = focused && active.matches("input[type=text], input[type=search], input[type=password]") ? active.value : null;
     const scroll = document.querySelector(".content")?.scrollTop || 0;
     document.body.className = `view-${view}`;
     document.getElementById("root").replaceChildren({ bar: commandBar, pill: runningPill, main: mainWindow, setup: setupWindow }[view](this));

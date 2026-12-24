@@ -27,6 +27,7 @@ The first release.
 
 - Runs OneJev 1.6 4B and Gemma 4 E2B on your PC with llama.cpp, using the graphics card when they fit.
 - Can use other models from Hugging Face, with a preview before the download and a quick check after it.
+- Can use models that ask you to accept terms first, with your own Hugging Face token. Windows Credential Manager keeps it.
 
 ### Known limits
 

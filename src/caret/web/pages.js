@@ -186,6 +186,8 @@ function modelsPage(app) {
     modelGroup(app, "write", "Language model", "Works out what you mean and turns it into steps. Use any chat model."),
     group("Speed", row("Use the graphics card", state.card ? `${state.card}. Caret switches to the processor by itself when the card is full or fails.` : "No separate graphics card with enough free memory, so Caret uses the processor.",
       toggle("Use the graphics card", state.settings.gpu, (value) => app.setting("gpu", value), "gpu"))),
+    state.connected && group("Hugging Face", row("Token connected", "Used only for models that ask you to accept terms. Windows Credential Manager keeps it on this PC.",
+      button("Remove", { kind: "danger", disabled: !!state.job, onClick: () => app.api.disconnect(), focusKey: "disconnect" }))),
   ];
 }
 
@@ -204,6 +206,7 @@ function modelGroup(app, job, title, detail) {
     show({ text, looking: true });
     show({ text, ...await app.api.find_model(text, job) });
   };
+  const instead = (text) => { name.value = text; look(); };
   const name = h("input", { type: "text", class: "text", value: found.text || "", placeholder: "Paste a Hugging Face link, or type owner/name", "aria-label": `Find a ${title.toLowerCase()} on Hugging Face`, "data-key": `add-${job}`, spellcheck: "false",
     onkeydown: (event) => { if (event.key === "Enter") look(); } });
   return group(title, h("p", { class: "group-note" }, detail),
@@ -213,6 +216,9 @@ function modelGroup(app, job, title, detail) {
           : button(model.here ? "Use" : "Download", { onClick: () => app.api.use_model(model.id, job), disabled: !!state.job, focusKey: `use-${job}-${model.id}` })))),
     h("div", { class: "row" }, name, button(found.looking ? "Looking…" : "Look up", { iconName: "search", onClick: look, disabled: found.looking, focusKey: `look-${job}` })),
     found.error && h("div", { class: "row model-error", role: "alert" }, icon("alert", 16), h("span", { class: "row-text" }, found.error)),
+    found.other && row(`${found.other.name.split("/")[1]} may work instead`,
+      `Published by ${found.other.maker}, ${short(found.other.downloads)} downloads. They say it's made from ${found.other.madeFrom}, so that model's licence still applies.`,
+      button("Look at it", { onClick: () => instead(found.other.name), focusKey: `other-${job}` })),
     found.files && modelCard(app, job, found, () => show({})));
 }
 
@@ -220,11 +226,46 @@ function short(number) {
   return new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(number);
 }
 
+// For a model whose maker asks people to accept terms: what to do, and what is still missing.
+function gateSteps(app, job, card) {
+  const { state } = app;
+  const show = (changes) => app.set({ found: { ...state.found, [job]: { ...(state.found[job] || {}), ...changes } } });
+  const check = async () => {
+    show({ checking: true, error: "", tokenError: "" });
+    const answer = await app.api.find_model(card.name, job);
+    if (state.found[job]?.name !== card.name) return;  // closed, or looking at another model by now
+    show({ ...answer, checking: false });
+    if (answer.gate === "ready") document.querySelector(`[data-key="get-${job}"]`)?.focus();
+  };
+  const connect = async () => {
+    const value = token.value.trim();
+    if (!value || card.checking) return;
+    show({ checking: true, tokenError: "" });
+    const tokenError = await app.api.connect(value);
+    if (tokenError) return show({ checking: false, tokenError });
+    check();
+  };
+  const token = h("input", { type: "password", class: "text", placeholder: "Paste your token", "aria-label": "Hugging Face token", autocomplete: "off", spellcheck: "false", "data-key": `token-${job}`,
+    onkeydown: (event) => { if (event.key === "Enter") connect(); } });
+  const step = (title, detail, ...controls) => h("li", null, h("strong", null, title), h("span", { class: "muted" }, detail), h("div", { class: "model-actions" }, controls));
+  const page = (label, address) => button(label, { onClick: () => app.api.open_link(address) });
+  return h("section", { class: "gate", "aria-label": "Before you can download this model" },
+    h("p", { class: "model-check is-warn" }, icon("alert", 16), "This model's maker asks you to accept terms before you can download it."),
+    h("ol", null,
+      step("Accept the terms", `Sign in to Hugging Face in your browser, then read and accept them on the model's page.${card.byHand ? " The maker may need to approve you, which can take a while." : ""}`, page("Open the model's page", card.link)),
+      ["no_token", "bad_token", "scope"].includes(card.gate)
+        ? step("Add a token", "It lets Caret download as you. Choose the Read type. Windows Credential Manager keeps it on this PC.", page("Create a token", "https://huggingface.co/settings/tokens/new?tokenType=read"), token,
+          button("Connect", { onClick: connect, disabled: card.checking, focusKey: `connect-${job}` }),
+          card.tokenError && h("p", { class: "model-check is-bad", role: "alert" }, icon("alert", 16), card.tokenError))
+        : step("Add a token", "Your token is connected."),
+      step("Check again", h("span", { role: "status" }, card.checking ? "Checking with Hugging Face…" : card.gateText), button("Check again", { onClick: check, disabled: card.checking, focusKey: `check-${job}` }))));
+}
+
 function modelCard(app, job, card, close) {
   const { state } = app;
   const file = card.files.find((item) => item.id === card.file) || card.files[0];
   const room = { none: ["alert", "Too big for this PC's memory"], processor: ["clock", "Runs on the processor, so it will be slower"] }[file.room] || ["check", `Fits on your ${file.room}`];
-  const blocked = card.problem || file.room === "none";
+  const blocked = card.problem || file.room === "none", gated = card.gate && card.gate !== "ready";
   const fact = (label, value) => value && h("div", null, h("dt", null, label), h("dd", null, value));
   const files = h("select", { "aria-label": "Version to download", "data-key": `file-${job}`, onchange: (event) => app.set({ found: { ...state.found, [job]: { ...card, file: event.target.value } } }) },
     card.files.map((item, index) => h("option", { value: item.id, selected: item.id === file.id }, `${item.file}, ${(item.size / 1e9).toFixed(1)} GB${index === 0 ? " (recommended)" : ""}`)));
@@ -235,8 +276,10 @@ function modelCard(app, job, card, close) {
     card.problem ? h("p", { class: "model-check is-bad" }, icon("alert", 16), card.problem) : h("p", { class: "model-check" }, icon("check", 16), `Works as a ${job === "decide" ? "decision" : "language"} model`),
     card.advice && h("p", { class: "model-check is-warn" }, icon("alert", 16), card.advice),
     h("p", { class: `model-check${file.room === "none" ? " is-bad" : file.room === "processor" ? " is-warn" : ""}` }, icon(room[0], 16), room[1]),
+    card.gate === "ready" && h("p", { class: "model-check" }, icon("check", 16), card.gateText),
+    gated && !blocked && gateSteps(app, job, card),
     h("div", { class: "model-actions" }, files, button("View on Hugging Face", { onClick: () => app.api.open_link(card.link) }),
-      button(`Download ${(file.size / 1e9).toFixed(1)} GB`, { kind: "primary", iconName: "download", disabled: !!(blocked || state.job), onClick: () => { close(); app.api.add_model(file.id, job); }, focusKey: `get-${job}` })));
+      button(`Download ${(file.size / 1e9).toFixed(1)} GB`, { kind: "primary", iconName: "download", disabled: !!(blocked || gated || state.job), onClick: () => { close(); app.api.add_model(file.id, job); }, focusKey: `get-${job}` })));
 }
 
 function jobNotice(app) {

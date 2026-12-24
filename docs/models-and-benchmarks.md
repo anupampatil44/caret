@@ -87,7 +87,17 @@ What works:
 
 - **Decision model:** System One models, and Qwen-style chat models that can answer with a single letter.
 - **Language model:** chat models that can follow instructions, often with *Instruct* or *it* in the name.
-- **Files:** a single `.gguf` file from a public repository. Models split into parts, or that make you accept terms first, don't work.
+- **Files:** a single `.gguf` file from a public repository. Models split into parts don't work. If a model has no such file, Caret looks for a version that says it's made from it, and shows who published it. The original's licence still applies.
+
+### Models that ask you to accept terms
+
+Some makers, such as Google and Meta, want you to accept their terms on Hugging Face first. The card says so before anything is downloaded, and takes you through it:
+
+1. **Accept the terms.** Caret opens the model's page in your browser. Sign in, read the terms and accept them there. Some makers approve each person, which can take a while.
+2. **Add a token.** Create a **Read** token on Hugging Face and paste it into the card. You only do this once. Caret refuses Write tokens, because it never needs to change anything in your account.
+3. **Check again.** When Hugging Face says you have access, the download button turns on.
+
+To remove the token, use **Models > Hugging Face > Remove**. To cancel it everywhere, also delete it in your [Hugging Face settings](https://huggingface.co/settings/tokens). [How the token is kept](privacy-and-safety.md#your-hugging-face-token).
 
 Approvals, limits and privacy rules are in Caret's own code, so they stay the same with any model.
 

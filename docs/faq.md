@@ -85,6 +85,12 @@ With a graphics card, the two recommended models take about 4.6 GB of its memory
 
 Yes. See [Models and benchmarks](models-and-benchmarks.md#using-another-model).
 
+### A model asks me to accept terms
+
+Its maker wants you to agree to them on Hugging Face first. The card under **Models** shows the three steps: accept the terms in your browser, add a Read token, then check again. [More about these models](models-and-benchmarks.md#models-that-ask-you-to-accept-terms).
+
+If it still doesn't work, the card says why. Usually the terms were accepted with a different account from the one that made the token, or the maker hasn't approved you yet.
+
 ## Privacy
 
 ### Is it completely private?
