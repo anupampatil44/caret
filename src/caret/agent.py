@@ -389,12 +389,14 @@ class Task:
             time.sleep(0.3)
             windows = [window for window in screen.list_windows() if window.pid != os.getpid()]
             named = [window for window in windows if any(word in (window.title + window.process).casefold() for word in words)]
+            front = screen.front_window()
+            # An app that was already open comes to the front. If it doesn't, a new window may still be on its way, as in Paint.
+            already = [w for w in named if (front and w.handle == front.handle) or time.monotonic() > deadline - 9]
             # Best first: new and named, then named (already open), then simply new, such as a browser showing a page.
-            for window in [*(w for w in named if w.handle not in before), *named, *(w for w in windows if w.handle not in before)]:
+            for window in [*(w for w in named if w.handle not in before), *already, *(w for w in windows if w.handle not in before)]:
                 if self._read(window):
                     hands.focus(window)
                     return window
-            front = screen.front_window()
             if "." in name and front and re.search(r"chrome|edge|firefox|brave|opera", front.process, re.IGNORECASE) and time.monotonic() > deadline - 9:
                 return front  # a new tab in a browser that was already open
         raise CannotDo(f"{name} didn't open a window Caret can use.")

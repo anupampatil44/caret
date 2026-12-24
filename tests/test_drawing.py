@@ -147,3 +147,19 @@ def test_never_over_existing_work(paint, monkeypatch):
 def test_nothing_on_the_page_is_not_called_done(paint, monkeypatch):
     monkeypatch.setattr(agent.screen, "one_colour", lambda area: True)
     assert ask_for("draw a duck").status == "failed"
+
+
+def test_a_duck_needs_no_model_at_all(paint, monkeypatch):
+    """The request that failed: it took 52 s of thinking before Paint even opened."""
+    monkeypatch.setattr(agent.actions, "plan", lambda step, part=False: agent.actions.Plan("Open Paint", lambda: None, opens="Paint") if step.casefold() == "open paint" else None)
+    for request, steps in {"open paint and draw a duck :)": ["open paint", "draw a duck :)"], "draw a duck": ["open Paint", "draw a duck"]}.items():
+        task = Task(request, None, None, None, None, None, None, threading.Event())  # no models to ask
+        assert task._steps() == steps
+
+
+def test_a_new_paint_window_is_used_and_not_an_old_one(paint, monkeypatch):
+    old, new, shown = Window(5, "Holiday - Paint", "mspaint.exe", 9), Window(6, "Untitled - Paint", "mspaint.exe", 11), []
+    monkeypatch.setattr(agent.screen, "list_windows", lambda: shown.append(1) or [old, *([new] if len(shown) > 3 else [])])
+    monkeypatch.setattr(agent.screen, "front_window", lambda: None)
+    task = Task("x", None, None, None, None, None, None, threading.Event())
+    assert task._wait_for("Paint", {5}) == new
