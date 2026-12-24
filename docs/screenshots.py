@@ -34,12 +34,17 @@ RUNS = [
     run(2, "turn on dark mode", "done", 0.3, "Windows is now in dark mode.", [{"title": "Windows is now in dark mode.", "app": "Settings", "at": 0.3}]),
 ]
 STATE = {
-    "version": __version__, "settings": {**store.DEFAULTS, "ready": True}, "startup": True, "suggestions": SUGGESTIONS, "runs": RUNS, "current": None, "installed": True, "card": CARD, "keyProblems": [],
+    "version": __version__, "settings": {**store.DEFAULTS, "ready": True, "defaults": {"browser": "Google Chrome"}, "names": {"journal": "Sticky Notes"}}, "startup": True, "suggestions": SUGGESTIONS, "runs": RUNS, "current": None, "installed": True, "card": CARD, "keyProblems": [],
+    "apps": ["Google Chrome", "Microsoft Edge", "Outlook", "Media Player", "Spotify", "Notepad", "Sticky Notes"],
+    "choices": [{"kind": "browser", "label": "Web browser", "windows": "Microsoft Edge", "apps": ["Google Chrome", "Microsoft Edge"]}, {"kind": "email", "label": "Email", "windows": "Outlook", "apps": ["Outlook"]},
+                {"kind": "music", "label": "Music", "windows": "Media Player", "apps": ["Media Player", "Spotify"]}, {"kind": "notes", "label": "Notes", "windows": "", "apps": ["Notepad", "Sticky Notes"]}],
     "models": [{"id": source.sha256, "job": job, "name": source.repo, "file": source.file, "size": source.size, "license": source.license, "used": source == models.DEFAULT[job], "here": True,
                 "kind": "recommended" if source == models.DEFAULT[job] else "smaller"} for job in models.DEFAULT for source in (models.DEFAULT[job], models.SMALLER[job])],
 }
 CARD_SHOWN = {"text": "unsloth/Qwen3.5-4B-GGUF", "name": "unsloth/Qwen3.5-4B-GGUF", "link": "", "maker": "unsloth", "madeFrom": "Qwen/Qwen3.5-4B", "parameters": 4205751296, "downloads": 2314043, "likes": 680,
               "updated": "2026-03-02", "license": "apache-2.0", "problem": "", "advice": "", "files": [{"id": "1", "file": "Qwen3.5-4B-Q4_K_M.gguf", "size": 2740937888, "room": CARD}]}
+
+FRESH = {**store.DEFAULTS}
 
 
 def asking(task, title, facts, answers, no="No"):
@@ -50,11 +55,15 @@ def asking(task, title, facts, answers, no="No"):
 SCENES = [
     ("home", "main", 1040, 640, {}),
     ("models", "main", 1040, 1040, {"page": "models", "found": {"write": CARD_SHOWN}}),
-    ("settings", "main", 1040, 760, {"page": "settings"}),
+    ("settings", "main", 1040, 1190, {"page": "settings"}),
+    ("welcome", "main", 1040, 720, {"installed": False, "settings": {**FRESH, "theme": "dark"}}),
+    ("defaults", "main", 1040, 720, {"installed": False, "job": {"title": "Downloading Caret's models", "done": 1.62e9, "total": 5.96e9}, "settings": {**FRESH, "theme": "dark"}}),
+    ("searching", "float", 500, 60, {"current": {"id": "9", "task": "open obs", "status": "working", "doing": "Searching the web for “obs”", "started": time.time() - 1, "steps": [], "message": "", "ask": None, "undo": False}}),
+    ("remember", "float", 500, 190, asking("open youtube in chrome", "Always use Google Chrome for websites?", [["Done", "Opened youtube.com in Chrome."], ["Change it later", "Settings, Memory"]], [["yes", "Always"]])),
     ("bar", "float", 680, 412, {}),
     ("approval", "float", 500, 190, asking("delete old-draft.txt", "Move old-draft.txt to the Recycle Bin?", [["Where", r"In C:\Users\you\Documents"], ["Why ask", "This removes the file."]], [["yes", "Allow"]])),
-    ("question", "float", 500, 262, asking("sort out my files", "What kind of files are you trying to sort?", [["You said", "sort out my files"]],
-                                           [["a", "Open File Explorer"], ["b", "Search google for file sorting tips"]], "None of these")),
+    ("question", "float", 500, 330, asking("start davinci", "Did you mean DaVinci Resolve?", [["You said", "start davinci"], ["Looked up", "“davinci” with Parallel"]],
+                                           [["a", "Search google for DaVinci Resolve"], ["b", "Search youtube for DaVinci Resolve tutorial"], ["c", "Search in my browser"]], "None of these")),
 ]
 
 if __name__ == "__main__":

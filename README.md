@@ -1,6 +1,6 @@
 # Caret
 
-Tell your Windows PC what to do, and Caret does it in your apps. The AI runs on your own PC, with no account, key or subscription.
+Tell your Windows PC what to do, and Caret does it in your apps. The AI models run on your own PC, with no account, key or subscription. When you name something Caret doesn't know, it looks that name up online, and you can turn that off.
 
 ![The command bar](docs/images/bar.png)
 
@@ -36,6 +36,8 @@ flowchart TD
   C --> D{"Do the steps match<br/>what you asked?"}
   D -->|yes| E
   D -->|"no, or unclear"| Q["Caret asks what you meant"]
+  E -->|"a name nobody here knows"| W["Looks the name up online"]
+  W --> Q
   Q -->|"you pick an answer"| B
   E --> F{"Is there a direct way<br/>to do this step?"}
   F -->|yes| H{"Is it risky,<br/>or a guess?"}
@@ -61,24 +63,47 @@ It asks one short question with a few answers, and does nothing until you pick o
 
 ![Caret asking what you meant](docs/images/question.png)
 
-For a name it doesn't know, it can also offer a web search. It shows the exact words first and sends them only if you agree. You can turn this off under **Settings > Privacy > Web help**.
+When you name an app or site it doesn't know, such as `start davinci`, Caret first looks the name up online, without asking. That takes about a second and helps it ask a better question. Choose the service under **Settings > Privacy > Web help**:
 
-> **TO FILL IN BEFORE RELEASE: search source.** Name the search source, say what it receives, and state its limits. Until one is added, Caret only offers to open the search in your browser.
+| Choice | How it works | What to know |
+| --- | --- | --- |
+| **Parallel** (default) | Sends the name to Parallel's search service | Parallel receives the name and your IP address, and may use search words for training. See its [terms](https://parallel.ai/customer-terms) and [privacy policy](https://parallel.ai/privacy-policy). It isn't clear that its terms cover apps like this one, so access could stop. |
+| **Google** | Reads a normal results page in a hidden window, without your Google account or cookies | Google receives the name and your IP address. It doesn't allow automated searches and may show you a robot check. If it does, Caret stops and doesn't try to get past it. |
+| **Off** | Caret never searches by itself | It asks a plain question instead. |
 
-Text from the web is treated as untrusted. It can only help word the question, and an answer based on it can only open or search for something.
+- **Only the name is sent**, at most 60 characters and one search per request. Caret never sends the rest of your request, window titles, screen text, file contents, history or saved preferences.
+- **Some names are never sent:** file names and paths, email and web addresses, phone and long numbers, anything in quotes, anything you asked Caret to type or send, and anything you call "my". These rules look at how the words are written, so a private name that looks like an app name can still be sent.
+- **You can see every search.** Caret shows the words while it searches, and **Activity** keeps the words and the service.
+- **You can be asked first.** Turn on **Ask before searching**.
+- **Web text is treated as untrusted.** It can only help word the question. An answer based on it can only open or search for something, and only after you pick it.
+
+If the search finds nothing, Caret offers to open Google's AI Mode in your browser. That needs your click.
+
+## Your defaults
+
+Caret uses the browser, email and music apps set in Windows until you choose others, either during setup or under **Settings > Memory**. Naming a browser, as in `open youtube in chrome`, always wins.
+
+![Choosing default apps during setup](docs/images/defaults.png)
+
+It can also offer to remember something you just showed it, and it saves nothing unless you say yes:
+
+![Caret offering to remember a browser](docs/images/remember.png)
+
+If you pick what "my journal" means, it can remember that too. Everything it remembers is listed in **Memory**, where you can change or delete it. It stays on your PC, isn't guessed from your history, and never skips an approval.
 
 ## What leaves your PC
 
-There is no telemetry, and your requests, screen contents and files are never sent to an AI service. Caret goes online only for these:
+There is no telemetry. Your screen contents, files and full requests are never sent to an AI service. Caret goes online only for these:
 
 | When | What is sent | Where |
 | --- | --- | --- |
 | First run | A download request | GitHub and Hugging Face |
 | You look up or download another model | The model's name | Hugging Face |
+| You name something Caret doesn't know | That name and your IP address, without asking first | Parallel, or Google if you chose it. Nothing if Web help is off |
 | You ask for a website or a search | The address or search words | That site, in your browser |
-| Caret offers a web search and you agree | The words it showed you | A search site, in your browser |
+| You click **Search in my browser** | The words it showed you | Google, in your browser |
 
-Settings, history and models stay in `%LOCALAPPDATA%\Caret`. **Activity** lists every task and its steps.
+Every site and service you reach also sees your IP address. Settings, saved preferences, history and models stay in `%LOCALAPPDATA%\Caret`. **Activity** lists every task and its steps.
 
 ## Shortcuts
 
@@ -127,16 +152,17 @@ All of these were measured on that same laptop in December 2026, on small sets o
 | Choosing the next control, 24 | 22 right |
 | Knowing when to stop, 7 | 5 right |
 | Finding a Windows setting from everyday words, 20 | 19 right, and 2 wrong pages offered for 12 unrelated requests |
-| Asking a useful question, 18 | 14 useful, using made-up search results |
+| Asking a useful question, 18 | 14 useful with made-up search results, 12 with real ones from Parallel |
 | Whole tasks in real apps, 10 | 8 done |
 
 Read these with care:
 
 - **The first two are flattering.** The instructions to the model were improved after seeing some of its mistakes on these cases. Expect new requests to do somewhat worse.
+- **Real search results change.** Two live runs of the question test gave 13 and 12. The code that cleans up the results was changed between them.
 - **The whole-task test is from an earlier build** and has not been repeated since the language model changed.
 - **A wrong step can still be a harmless one**, and risky steps always ask first.
 
-Run them yourself with the scripts in [`benchmarks`](benchmarks). `live.py` moves windows and types on your PC.
+Run them yourself with the scripts in [`benchmarks`](benchmarks). `live.py` moves windows and types on your PC, and `clarify.py --live` sends ten app names to Parallel.
 
 ### Known limits
 
@@ -164,7 +190,8 @@ python -m venv .venv
 | `actions.py` | Direct actions for files, apps, websites and settings |
 | `planner.py` | Instructions for the language model, and the checks on what it suggests |
 | `picker.py` | Chooses the next control |
-| `lookup.py` | The web search behind Web help |
+| `lookup.py` | Web help: what may be sent, and the search itself |
+| `store.py` | Settings, saved preferences, permissions and history |
 | `models.py`, `runtime.py` | Downloads, checks and runs the models |
 | `screen.py`, `hands.py`, `apps.py` | Read windows, click and type, find installed apps |
 | `app.py`, `web/` | Windows, shortcuts, tray and screens |
