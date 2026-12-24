@@ -155,7 +155,10 @@ class LocalModel:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
         self._url = f"http://127.0.0.1:{port}"
-        where = ["--device", gpu[0], "-ngl", "99"] if gpu else ["--device", "none", "-ngl", "0"]
+        # On the card, the processor's threads only wait. By default 24 of them do that in a busy loop.
+        where = ["--device", gpu[0], "-ngl", "99", "-t", "1", "--poll", "0"] if gpu else ["--device", "none", "-ngl", "0"]
+        # The server saves a copy of every question in ordinary memory, up to 8 GB. No question comes back, so save none.
+        where += ["--cache-ram", "0", "--ctx-checkpoints", "0"]
         # Decision heads need the whole question in one batch.
         batch = ["-b", "4096", "-ub", "4096"] if self.interface == "systemone" else []
         self._process = subprocess.Popen(
