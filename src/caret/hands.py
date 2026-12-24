@@ -7,8 +7,10 @@ stays still. Real keys and clicks are sent only when the right window is confirm
 from __future__ import annotations
 
 import ctypes
+import math
 import re
 import time
+from collections.abc import Callable
 from ctypes import wintypes
 
 import uiautomation as auto
@@ -118,6 +120,56 @@ def write(window: Window, text: str, pause: float = 0.01) -> None:
 def press(window: Window, keys: str) -> None:
     focus(window)
     auto.SendKeys(parse_keys(keys), waitTime=0.05)
+
+
+def uncovered(window: Window, lines: list[list[tuple[int, int]]]) -> bool:
+    """Whether every point of a drawing would land on this window, and not on something in front of it."""
+    return all(user32.GetAncestor(user32.WindowFromPoint(wintypes.POINT(x, y)), 2) == window.handle for line in lines for x, y in line)
+
+
+def draw(window: Window, lines: list[list[tuple[int, int]]], check: Callable[[], None]) -> None:
+    """Draws with the mouse button held down. Lets go at once if another window appears, the user takes the mouse, or `check` raises."""
+    focus(window)
+    if not uncovered(window, lines):
+        raise HandsError(f"Something is covering {window.title}, so Caret didn't draw.")
+    down, up = (0x0008, 0x0010) if user32.GetSystemMetrics(23) else (0x0002, 0x0004)  # Windows can swap the buttons for left-handed people
+    for line in lines:
+        check()
+        if not _is_front(window):
+            raise HandsError("Another window came to the front, so Caret stopped drawing.")
+        _move(*line[0])
+        time.sleep(0.02)
+        user32.mouse_event(down, 0, 0, 0, None)
+        try:
+            last = line[0]
+            for x, y in _close_together(line):
+                check()
+                if not _is_front(window):
+                    raise HandsError("Another window came to the front, so Caret stopped drawing.")
+                now = wintypes.POINT()
+                user32.GetCursorPos(ctypes.byref(now))
+                if math.dist((now.x, now.y), last) > 25:
+                    raise HandsError("You moved the mouse, so Caret stopped drawing.")
+                _move(x, y)
+                last = x, y
+                time.sleep(0.004)
+        finally:
+            user32.mouse_event(up, 0, 0, 0, None)
+        time.sleep(0.02)
+
+
+def _move(x: int, y: int) -> None:
+    user32.SetCursorPos(x, y)
+    user32.mouse_event(0x0001, 0, 0, 0, None)  # apps that draw listen for real movement, even of nothing
+
+
+def _close_together(line: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The line with extra points, so a fast pen doesn't leave gaps or cut corners."""
+    points = []
+    for (x1, y1), (x2, y2) in zip(line, line[1:]):
+        parts = max(1, round(math.dist((x1, y1), (x2, y2)) / 6))
+        points += [(round(x1 + (x2 - x1) * part / parts), round(y1 + (y2 - y1) * part / parts)) for part in range(1, parts + 1)]
+    return points
 
 
 def close(window: Window) -> None:

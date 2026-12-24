@@ -16,11 +16,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Literal, NoReturn, Protocol
 
-from caret import actions, apps, hands, lookup, planner, screen, store
-from caret.picker import Choice, Model, choose
+from caret import actions, apps, drawing, hands, lookup, planner, screen, store
+from caret.picker import Model, choose, shortlist
 from caret.screen import Control, Window
 
-MOST_CLICKS = 5  # per step
+# Per step, and only until the user says to carry on. The time doesn't count waiting for the user.
+MOST_ACTIONS, MOST_SECONDS = 12, 120
 GUESS = "This is Caret's best guess at what you mean."
 FINISHED = ("Look at the task and what was done so far. Has the whole task been carried out?",
             "yes: what was done completes the task", "no: something in the task still has to be done")
@@ -46,6 +47,7 @@ class Result:
     status: Literal["done", "failed", "stopped"]
     message: str
     undo: list[Callable[[], None]] = field(default_factory=list)
+    waited: float = 0.0  # seconds spent waiting for the user's answers
 
 
 class Stopped(Exception):
@@ -95,8 +97,22 @@ class Task:
         self.in_app = self.typed = self.guess = self.asked = self.from_web = False
         self.original = " ".join(self.request.split())
         self.lesson: tuple[str, str] | None = None  # something worth remembering, and the app it means
+        self.waited, answer = 0.0, self.ask
+
+        def ask(question: Ask) -> str:
+            started = time.monotonic()
+            try:
+                return answer(question)
+            finally:
+                self.waited += time.monotonic() - started
+        self.ask = ask
 
     def run(self) -> Result:
+        result = self._run()
+        result.waited = self.waited
+        return result
+
+    def _run(self) -> Result:
         try:
             try:
                 steps = self._steps()
@@ -231,6 +247,8 @@ class Task:
         except actions.ActionError:
             return [self.request]
         several = re.search(r"\b(?:and|then|after|before)\b|[,;]", self.request, re.IGNORECASE)
+        if not several and (recipe(self.request) or ("",))[0] == "draw":
+            return [self.request] if self.window and _in_paint(self.window) else ["open Paint", self.request]
         if several and (steps := self._simple_steps()):
             return steps
         if not several and (recipe(self.request) or _CLICK.match(self.request) or (self.window and _ON_SCREEN.search(self.request))):
@@ -333,6 +351,8 @@ class Task:
         if kind == "close" and parts[0] and not self._choose_window(parts[0]):
             kind = "click"  # "close the sidebar" is a button, not a window
         window = self._window()
+        if kind == "draw" and not _in_paint(window):
+            kind = "click"  # "draw a table" in Word is a button
         self._permit(window)
         if self.every_step and kind in {"close", "sum", "search"}:  # the others ask with more detail below
             self._approve(f"{step[0].upper()}{step[1:]}?", [("App", app_name(window))])
@@ -348,6 +368,8 @@ class Task:
             return self._press(window, parts[0])
         if kind == "save":
             return self._save(window, parts[0])
+        if kind == "draw":
+            return self._draw(window, parts[0])
         self._click(window, step)
 
     def _window(self) -> Window:
@@ -394,33 +416,127 @@ class Task:
         self.allowed.add(app)
 
     def _click(self, window: Window, step: str) -> None:
-        done: list[str] = []
-        for _ in range(MOST_CLICKS):
-            controls = self._read(window)
-            lines = [control.describe() for control in controls]
-            exact = named(step, controls) if not done else None
-            model = self.models.decide() if exact is None else None
-            choice = choose(model, step, window.title, lines, done) if model else Choice("act", exact)
+        """One small action at a time, for as long as that gets somewhere. The decision model makes the first choice and says when
+        it's finished. In between, the language model looks at the goal, what was done and the screen, and suggests what is next."""
+        controls = self._read(window)
+        exact = named(step, controls)
+        control = controls[self._first(window, step, controls) if exact is None else exact]
+        if control.kind in {"Edit", "Document"}:
+            raise CannotDo("I found a text field, but not what to type. Put the words in quotes.")
+        done, useless, used = [], [], set()
+        seen, warned = {self._look(window, controls)}, False
+        suggestion = "click", control.name, control
+        actions_left, until = MOST_ACTIONS, self._worked() + MOST_SECONDS
+        while True:
+            action, what, control = suggestion
+            window = self._act(window, step, action, what, control, controls, done)
+            actions_left -= 1
+            if control is not None:
+                used.add((control.kind, control.name))
+            if exact is not None or (action in {"click", "type"} and self.models.decide().yes({"task": step, "window": window.title, "done so far": done[-6:]}, FINISHED) >= 0.5):
+                return
             self._check()
-            if choice.kind == "ask":
-                raise CannotDo("I'm not sure which item you mean. Say its exact name and try again.")
-            if choice.index is None:
-                if done:
-                    self.said.append("I couldn't tell if that finished it, so please check.")
-                    return
-                raise Confused(f"I couldn't find that in {app_name(window)}. Try naming the button or field you can see.", f"how to {step} in {app_name(window)}")
-            control = controls[choice.index]
-            if control.kind in {"Edit", "Document"} and not done:
-                raise CannotDo("I found a text field, but not what to type. Put the words in quotes.")
+            controls = self._read(window)
+            look = self._look(window, controls)
+            moved = look not in seen  # going back to a screen it has already seen isn't progress either
+            seen.add(look)
+            if not moved:
+                useless.append(what or action)
+            if actions_left <= 0 or self._worked() > until:
+                self._unfinished(window, step, "This is taking many steps, so I'm checking with you first.", "Keep going")
+                actions_left, until = MOST_ACTIONS, self._worked() + MOST_SECONDS
+            self.doing("Working out what to do next" if moved else "Trying another way")
+            suggestion = self._next(window, step, controls, done, useless, used) if moved or not warned else None
+            if suggestion is None:  # the other model gets one try, and after that the user decides
+                suggestion, moved = self._other_way(window, step, controls, done, useless, used), False
+                if suggestion is None:
+                    self._unfinished(window, step, "I can't find anything else here that helps.", "")
+                elif warned:
+                    self._unfinished(window, step, "Nothing I tried changed what's on screen.", "Try another way")
+            if suggestion[0] == "done":
+                self.said.append("I think that's finished, but please check.")
+                return
+            warned = not moved
+
+    def _first(self, window: Window, step: str, controls: list[Control]) -> int:
+        choice = choose(self.models.decide(), step, window.title, [control.describe() for control in controls])
+        self._check()
+        if choice.kind == "ask":
+            raise CannotDo("I'm not sure which item you mean. Say its exact name and try again.")
+        if choice.index is None:
+            raise Confused(f"I couldn't find that in {app_name(window)}. Try naming the button or field you can see.", f"how to {step} in {app_name(window)}")
+        return choice.index
+
+    def _fresh(self, controls: list[Control], useless: list[str], used: set) -> list[Control]:
+        """What is left to try. Using the same control twice in one step has never helped, and can undo or repeat something."""
+        return [control for control in controls if (control.kind, control.name) not in used and control.name not in useless and control.kind not in {"Edit", "Document"}]
+
+    def _next(self, window: Window, step: str, controls: list[Control], done: list[str], useless: list[str], used: set) -> tuple[str, str, Control | None] | None:
+        """The language model's suggestion, or None when it has none that Caret can do."""
+        fresh = self._fresh(controls, useless, used)
+        lines = [control.describe() for control in [*fresh, *(control for control in controls if control.kind in {"Edit", "Document"} and not control.password)]]
+        action, what = planner.next_action(self.models.write(), step, done[-6:], window.title, [lines[index] for index in shortlist(step, lines)], useless)
+        self._check()
+        if action == "click":
+            name = re.sub(r'^[A-Z]\w+ "(.+?)".*$', r"\1", what)
+            control = next((control for control in fresh if control.name.casefold() == name.casefold()), None)
+            return ("click", control.name, control) if control else None
+        if action == "type":  # only the user's own words, and only once
+            return (action, what, None) if what and what not in useless and what.casefold() in self.request.casefold() and f"Typed {what}" not in done else None
+        if action == "scroll":
+            what = "up" if "up" in what.casefold() else "down"
+        if action == "stuck" or what in useless or action in useless:
+            return None
+        return action, what if action == "scroll" else "", None
+
+    def _other_way(self, window: Window, step: str, controls: list[Control], done: list[str], useless: list[str], used: set) -> tuple[str, str, Control | None] | None:
+        """The decision model's choice among what hasn't been tried."""
+        fresh = self._fresh(controls, useless, used)
+        choice = choose(self.models.decide(), step, window.title, [control.describe() for control in fresh], done[-6:])
+        self._check()
+        return None if choice.index is None else ("click", fresh[choice.index].name, fresh[choice.index])
+
+    def _act(self, window: Window, step: str, action: str, what: str, control: Control | None, controls: list[Control], done: list[str]) -> Window:
+        before = [item.describe() for item in controls]
+        if action == "type":
+            self._type(window, step, what, "")
+            done.append(f"Typed {what}")
+        elif control is None:
+            keys = {"down": "page down", "up": "page up"}.get(what, "escape")
+            if self.every_step:
+                self._approve(f"Press {keys}?", [("App", app_name(window)), ("Task", step)])
+            hands.press(window, keys)
+            done.append(f"Scrolled {what}" if what else "Went back")
+            self._told(done[-1], app_name(window), "")
+        else:
             if RISKY.search(control.name) or self.every_step:
                 self._approve(f"Press “{control.name}”?", [("App", app_name(window)), ("Task", step)], "Caret always asks before this kind of button.")
             hands.click(window, control)
             done.append(f"Used {control.describe()}")
-            self._told(f"Used “{control.name}”", app_name(window), "\n".join(lines))
-            window = self.window = self._settle(window, lines)
-            if model is None or model.yes({"task": step, "window": window.title, "done so far": done}, FINISHED) >= 0.5:
-                return
-        raise CannotDo("That took more steps than I expected, so I stopped. Try a smaller request.")
+            self._told(f"Used “{control.name}”", app_name(window), "\n".join(before))
+        self.window = self._settle(window, before)
+        return self.window
+
+    def _look(self, window: Window, controls: list[Control]) -> tuple:
+        return window.title, *(control.describe() for control in controls)
+
+    def _worked(self) -> float:
+        """Seconds so far, without the time spent waiting for the user."""
+        return time.monotonic() - self.waited
+
+    def _unfinished(self, window: Window, step: str, why: str, again: str) -> None:
+        """Says what was done and what is missing, and lets the user choose. Returns only if they want Caret to carry on."""
+        done, words = " ".join(self.said[-4:]), f"how to {step} in {app_name(window)}"
+        online = self.web_help in lookup.SERVICES
+        facts = [("Done", done or "Nothing yet"), ("Not done", step), *([("Words to search", words)] if online else [])]
+        answers = [*([("again", again)] if again else []), *([("online", "Show how online")] if online else [])]
+        choice = self.ask(Ask(why, facts, answers, "Stop here")) if answers else "no"
+        self._check()
+        if choice == "online":
+            actions.web_search(words).run()
+            self._told(f"Searched the web for “{words}”", "Browser", "")
+        if choice != "again":
+            raise CannotDo(f"I didn't finish “{step}”. {done}" + (" I opened a web search that may help." if choice == "online" else ""))
 
     def _type(self, window: Window, step: str, text: str, where: str) -> None:
         self._from_user(text)
@@ -515,6 +631,44 @@ class Task:
                 hands.click(front, no) if no else hands.press(front, "esc")
                 time.sleep(0.5)
         raise CannotDo("It couldn't be saved under that name, so nothing was replaced. Try another name.")
+
+    def _draw(self, window: Window, subject: str) -> None:
+        """Draw in an empty Paint picture with the pencil. Paint keeps every line until the user undoes it, so never touch existing work."""
+        controls = self._read(window)
+        if any(control.name == "Undo" for control in controls):  # only listed once something has been drawn
+            raise CannotDo("There's already something in this picture, and I don't draw over your work. Open a new picture in Paint, then ask again.")
+        if self.every_step:
+            self._approve(f"Draw {subject}?", [("App", app_name(window))])
+        shapes = drawing.known(subject)
+        if own_try := shapes is None:
+            self.doing(f"Working out how to draw {subject}")
+            shapes = drawing.plan(self.models.write(), subject)
+            self._check()
+        hands.focus(window)
+        time.sleep(0.3)  # Paint may still be opening
+        area, lines = self._paper(window, shapes)
+        if pencil := next((control for control in controls if control.id == "PencilTool"), None):
+            hands.click(window, pencil)
+        self.doing(f"Drawing {subject}. Please leave the mouse still.")
+        hands.draw(window, lines, self._check)
+        time.sleep(0.3)
+        if screen.one_colour(area):
+            raise CannotDo("I moved the pen, but nothing appeared in Paint. Pick the pencil, then ask again.")
+        self._told(f"Drew {subject}" + (". I made this one up, so it may look rough" if own_try else ""), app_name(window), "\n".join(f"{shape['part']}: {shape['kind']} {shape['numbers']}" for shape in shapes))
+
+    def _paper(self, window: Window, shapes: list[dict]) -> tuple[drawing.Area, list[list[drawing.Point]]]:
+        """The biggest empty part of the picture that nothing covers. Caret's own card sits bottom right, so keep to the top left."""
+        found = screen.canvas(window)
+        if found is None:
+            raise CannotDo("I couldn't find the picture in Paint. Open a new picture, then ask again.")
+        left, top, right, bottom = found
+        for share in (0.94, 0.75, 0.55):
+            across, down = (right - left) // 33, (bottom - top) // 33
+            area = left + across, top + down, left + int((right - left) * share), top + int((bottom - top) * share)
+            lines = drawing.strokes(shapes, area)
+            if min(area[2] - area[0], area[3] - area[1]) >= 150 and hands.uncovered(window, lines) and screen.one_colour(area):
+                return area, lines
+        raise CannotDo("I need an empty picture with enough room, and nothing in front of it. Make Paint bigger or open a new picture, then ask again.")
 
     # Helpers ------------------------------------------------------------------
 
@@ -622,6 +776,10 @@ def good_answers(request: str, answers: list[str], found: list[str]) -> list[str
     return good[:3]
 
 
+def _in_paint(window: Window) -> bool:
+    return window.process.casefold() == "mspaint.exe"
+
+
 def app_name(window: Window) -> str:
     """Store apps all run inside one Windows process, so those go by their title."""
     if window.process.casefold() == "applicationframehost.exe":
@@ -642,6 +800,8 @@ def recipe(step: str) -> tuple[str, ...] | None:
     text = step.strip().rstrip(".")
     if expression := arithmetic(text):
         return "sum", expression
+    if found := re.fullmatch(r"(?:draw|sketch|doodle)(?: me)? (.+?)(?: (?:in|on|with|using) (?:ms |microsoft )?paint)?\W*", text, re.IGNORECASE):
+        return "draw", found[1]
     if found := re.fullmatch(r"(?:type|write|enter|(?:put|fill in)(?= [\"“'])) (?:the (?:words?|text) )?(.+?)(?: (?:in|into) (?:the )?([\w ]+?) (?:box|field|bar))?", text, re.IGNORECASE):
         words = found[1]
         if (quoted := re.fullmatch(r"[\"“'](.+)[\"”'](?: in .+)?", words)) is not None:

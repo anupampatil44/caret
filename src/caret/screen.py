@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Any
 
@@ -15,6 +15,7 @@ import uiautomation as auto
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 dwmapi = ctypes.WinDLL("dwmapi")
+gdi32 = ctypes.WinDLL("gdi32")
 _EnumProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 user32.EnumWindows.argtypes = [_EnumProc, wintypes.LPARAM]
 user32.IsWindowVisible.argtypes = user32.IsWindow.argtypes = [wintypes.HWND]
@@ -22,6 +23,14 @@ user32.GetWindowTextW.argtypes = user32.GetClassNameW.argtypes = [wintypes.HWND,
 user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 user32.GetForegroundWindow.restype = wintypes.HWND
 dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+user32.GetDC.argtypes, user32.GetDC.restype = [wintypes.HWND], wintypes.HDC
+user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+gdi32.CreateCompatibleDC.argtypes, gdi32.CreateCompatibleDC.restype = [wintypes.HDC], wintypes.HDC
+gdi32.CreateCompatibleBitmap.argtypes, gdi32.CreateCompatibleBitmap.restype = [wintypes.HDC, ctypes.c_int, ctypes.c_int], wintypes.HBITMAP
+gdi32.SelectObject.argtypes, gdi32.SelectObject.restype = [wintypes.HDC, wintypes.HGDIOBJ], wintypes.HGDIOBJ
+gdi32.BitBlt.argtypes = [wintypes.HDC, *[ctypes.c_int] * 4, wintypes.HDC, ctypes.c_int, ctypes.c_int, wintypes.DWORD]
+gdi32.GetDIBits.argtypes = [wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT, ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT]
+gdi32.DeleteObject.argtypes, gdi32.DeleteDC.argtypes = [wintypes.HGDIOBJ], [wintypes.HDC]
 kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 kernel32.OpenProcess.restype = wintypes.HANDLE
 kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
@@ -106,11 +115,50 @@ def read_controls(window: Window) -> list[Control]:
     controls = []
     for index in range(elements.Length):
         control = _control(elements.GetElement(index))
-        if control is not None:
+        if control is None:
+            continue
+        if controls and _same_place(controls[-1], control):  # Paint wraps every shape button in a list item of the same name
+            controls[-1] = replace(control, state=control.state or controls[-1].state)
+        else:
             controls.append(control)
         if len(controls) >= MOST_CONTROLS:
             break
     return controls
+
+
+def _same_place(outer: Control, inner: Control) -> bool:
+    return (inner.kind == "Button" and inner.name == outer.name and outer.kind in {"ListItem", "TreeItem", "DataItem", "TabItem"}
+            and all(out <= into for out, into in zip(outer.rect[:2], inner.rect[:2])) and all(out >= into for out, into in zip(outer.rect[2:], inner.rect[2:])))
+
+
+def canvas(window: Window) -> tuple[int, int, int, int] | None:
+    """The part of Paint's picture that is on screen. Paint gives it the same id in every language."""
+    client = _client()
+    found = client.ElementFromHandle(window.handle).FindFirst(4, client.CreateAndCondition(client.CreatePropertyCondition(ID, "image"), client.CreatePropertyCondition(KIND, 50026)))
+    if not found:
+        return None
+    area = found.CurrentBoundingRectangle
+    return area.left, area.top, area.right, area.bottom
+
+
+def one_colour(area: tuple[int, int, int, int]) -> bool:
+    """True when this part of the screen is completely empty. The picture of it is compared here and thrown away."""
+    left, top, right, bottom = area
+    wide, tall = right - left, bottom - top
+    if wide <= 0 or tall <= 0:
+        return False
+    screen, header = user32.GetDC(None), (wintypes.DWORD * 10)(40, wide, tall, 32 << 16 | 1)  # 32 bits per pixel, one layer
+    memory, picture, pixels = gdi32.CreateCompatibleDC(screen), gdi32.CreateCompatibleBitmap(screen, wide, tall), (ctypes.c_char * (wide * tall * 4))()
+    try:
+        before = gdi32.SelectObject(memory, picture)
+        copied = gdi32.BitBlt(memory, 0, 0, wide, tall, screen, left, top, 0x00CC0020)
+        gdi32.SelectObject(memory, before)
+        read = gdi32.GetDIBits(memory, picture, 0, tall, pixels, header, 0)
+    finally:
+        gdi32.DeleteObject(picture)
+        gdi32.DeleteDC(memory)
+        user32.ReleaseDC(None, screen)
+    return bool(copied and read) and pixels.raw == pixels.raw[:4] * (wide * tall)
 
 
 @lru_cache(maxsize=1)
