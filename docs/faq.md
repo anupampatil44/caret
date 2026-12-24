@@ -18,7 +18,7 @@ To check your download first, open PowerShell in your Downloads folder and run:
 Get-FileHash Caret-Setup-1.0.0.exe
 ```
 
-The result should match `SHA256.txt` on the [release page](https://github.com/anupampatil44/computer_use_model_playground/releases/latest). Capital letters don't matter.
+The result should match `SHA256.txt` on the [release page](https://github.com/anupampatil44/caret/releases/latest). Capital letters don't matter.
 
 ### The download stopped
 
@@ -101,7 +101,7 @@ No. It's slower without one: 6 to 7 seconds to choose a click, compared with abo
 
 ### Does it work with AMD or Intel graphics cards?
 
-It should use a separate Radeon RX, Radeon Pro or Intel Arc card, but **nobody has tested that yet**. If the card fails, Caret switches to the processor. Graphics built into a processor are skipped, because they were slower than the processor itself in our test. If you try it, please [tell us how it went](https://github.com/anupampatil44/computer_use_model_playground/issues).
+It should use a separate Radeon RX, Radeon Pro or Intel Arc card, but **nobody has tested that yet**. If the card fails, Caret switches to the processor. Graphics built into a processor are skipped, because they were slower than the processor itself in our test. If you try it, please [tell us how it went](https://github.com/anupampatil44/caret/issues).
 
 ### How much memory does it use?
 
@@ -133,7 +133,7 @@ Your settings, the notes you write or agree to in **Settings > Memory**, and a h
 
 ## Reporting a problem
 
-[Open an issue](https://github.com/anupampatil44/computer_use_model_playground/issues) with:
+[Open an issue](https://github.com/anupampatil44/caret/issues) with:
 
 - what you typed, and what happened instead;
 - your Windows version, and your graphics card if it's about speed;

@@ -11,8 +11,8 @@ AI-written code is fine, since most of this is. Just read it and test it first.
 You need Windows 10 or 11 and Python 3.11 or newer.
 
 ```powershell
-git clone https://github.com/anupampatil44/computer_use_model_playground.git
-cd computer_use_model_playground
+git clone https://github.com/anupampatil44/caret.git
+cd caret
 python -m venv .venv
 .venv\Scripts\python -m pip install -e ".[dev]"
 .venv\Scripts\python -m caret                      # the app

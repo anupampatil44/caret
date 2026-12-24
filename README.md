@@ -8,13 +8,13 @@
 Type what you want done. A small language model works out the steps, a decision model picks what to click, and plain Python keeps them both in line.<br>
 No account, API key or subscription.
 
-[![Build](https://github.com/anupampatil44/computer_use_model_playground/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/anupampatil44/computer_use_model_playground/actions/workflows/build.yml)
-[![Latest release](https://img.shields.io/github/v/release/anupampatil44/computer_use_model_playground?color=0b6b63)](https://github.com/anupampatil44/computer_use_model_playground/releases/latest)
+[![Build](https://github.com/anupampatil44/caret/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/anupampatil44/caret/actions/workflows/build.yml)
+[![Latest release](https://img.shields.io/github/v/release/anupampatil44/caret?color=0b6b63)](https://github.com/anupampatil44/caret/releases/latest)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20and%2011-0b6b63)
 ![Vibe-coded](https://img.shields.io/badge/vibe--coded-yes-0b6b63)
 [![MIT license](https://img.shields.io/badge/license-MIT-0b6b63)](LICENSE)
 
-<a href="https://github.com/anupampatil44/computer_use_model_playground/releases/latest"><img src="https://img.shields.io/badge/Download_for_Windows-0b6b63?style=for-the-badge" height="40" alt="Download for Windows"></a>
+<a href="https://github.com/anupampatil44/caret/releases/latest"><img src="https://img.shields.io/badge/Download_for_Windows-0b6b63?style=for-the-badge" height="40" alt="Download for Windows"></a>
 
 [Local or API?](#local-instead-of-an-api) · [Why?](#why-does-this-exist) · [Quick start](#quick-start) · [What to say](#things-to-say) · [How it works](#how-it-works) · [Privacy](#what-leaves-your-pc) · [Results](#how-well-it-works) · [FAQ](docs/faq.md)
 
@@ -73,7 +73,7 @@ Probably not very actively. I vibe-coded it for fun, as a proof of concept. If y
 
 You need 64-bit Windows 10 (version 1809 or newer) or Windows 11, and about 7 GB of free space.
 
-1. **[Download the installer](https://github.com/anupampatil44/computer_use_model_playground/releases/latest)** and run it. It needs no administrator rights.
+1. **[Download the installer](https://github.com/anupampatil44/caret/releases/latest)** and run it. It needs no administrator rights.
 2. If you see **Windows protected your PC**, choose **More info**, then **Run anyway**. This appears because the installer isn't signed. You can [check your download](docs/faq.md#windows-says-windows-protected-your-pc) first.
 3. **Let Caret download its AI models.** This happens once and is about 6 GB, so maybe get a coffee. If Hugging Face is having a slow day, get lunch.
 4. Press **`Alt+Shift+Space`** in any app and say what you want.

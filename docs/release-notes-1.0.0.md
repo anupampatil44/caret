@@ -2,7 +2,7 @@
 
 I vibe-coded this for fun, as a proof of concept, after seeing OpenAI's Skydive and not wanting to pay for it. I don't know how actively I'll work on it, so feel free to fork it and run with the idea.
 
-![Asked for a colour like a carrot and a snowman in a car, Caret opens Paint, picks orange and draws one](https://raw.githubusercontent.com/anupampatil44/computer_use_model_playground/v1.0.0/docs/images/snowman.gif)
+![Asked for a colour like a carrot and a snowman in a car, Caret opens Paint, picks orange and draws one](https://raw.githubusercontent.com/anupampatil44/caret/v1.0.0/docs/images/snowman.gif)
 
 <sub>A real run using both models, sped up. The pointer was added afterwards.</sub>
 
@@ -29,7 +29,7 @@ To check your download, run `Get-FileHash Caret-Setup-1.0.0.exe` in PowerShell a
 
 ## How it thinks
 
-A small language model turns loose words into steps. A separate decision model picks which button to press from a list, so it can't invent one. Ordinary code checks both, asks you when it should, and does the work. All of that runs on your PC. [See the diagrams](https://github.com/anupampatil44/computer_use_model_playground/blob/v1.0.0/README.md#how-it-works).
+A small language model turns loose words into steps. A separate decision model picks which button to press from a list, so it can't invent one. Ordinary code checks both, asks you when it should, and does the work. All of that runs on your PC. [See the diagrams](https://github.com/anupampatil44/caret/blob/v1.0.0/README.md#how-it-works).
 
 ## You stay in control
 
@@ -45,4 +45,4 @@ A small language model turns loose words into steps. A separate decision model p
 - **Only NVIDIA graphics cards have been tested.** AMD and Intel cards should work, and Caret uses the processor if they don't.
 - **Drawing in Paint is an experiment.** It knows 18 pictures. Anything else is made up by the language model, and usually comes out abstract.
 
-[Guide](https://github.com/anupampatil44/computer_use_model_playground/blob/v1.0.0/README.md) · [Privacy and safety](https://github.com/anupampatil44/computer_use_model_playground/blob/v1.0.0/docs/privacy-and-safety.md) · [Results](https://github.com/anupampatil44/computer_use_model_playground/blob/v1.0.0/docs/models-and-benchmarks.md) · [Help](https://github.com/anupampatil44/computer_use_model_playground/blob/v1.0.0/docs/faq.md)
+[Guide](https://github.com/anupampatil44/caret/blob/v1.0.0/README.md) · [Privacy and safety](https://github.com/anupampatil44/caret/blob/v1.0.0/docs/privacy-and-safety.md) · [Results](https://github.com/anupampatil44/caret/blob/v1.0.0/docs/models-and-benchmarks.md) · [Help](https://github.com/anupampatil44/caret/blob/v1.0.0/docs/faq.md)
