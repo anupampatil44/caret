@@ -159,7 +159,12 @@ select { min-height: 32px; padding: 0 8px; background: var(--surface); border: 1
 .row-detail { font-size: 13px; color: var(--muted); }
 .row-control { flex: none; }
 .row-buttons { display: flex; gap: 8px; }
-.keys { display: inline-flex; gap: 4px; padding: 5px; background: none; border: 1px solid transparent; border-radius: 6px; }
+.keys { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 5px 8px; background: none; border: 1px solid var(--line); border-radius: 6px; }
+.keys.is-recording { border-color: var(--accent); }
+.key-picker { max-width: 340px; }
+.key-line { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.key-note { margin: 6px 0 0; font-size: 13px; color: var(--muted); text-align: right; }
+.key-note.is-bad { color: var(--warn); }
 .keys:hover { border-color: var(--line-strong); }
 
 .start { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 52px; padding: 0 16px; font-size: 16px; text-align: left; color: var(--muted); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 10px; }
