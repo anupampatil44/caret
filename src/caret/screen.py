@@ -1,0 +1,159 @@
+"""Reads open windows and the controls inside them. Nothing here clicks or types."""
+
+from __future__ import annotations
+
+import ctypes
+from ctypes import wintypes
+from dataclasses import dataclass, field
+from typing import Any
+
+import uiautomation as auto
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+dwmapi = ctypes.WinDLL("dwmapi")
+_EnumProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+user32.EnumWindows.argtypes = [_EnumProc, wintypes.LPARAM]
+user32.IsWindowVisible.argtypes = user32.IsWindow.argtypes = [wintypes.HWND]
+user32.GetWindowTextW.argtypes = user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+user32.GetForegroundWindow.restype = wintypes.HWND
+dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+kernel32.OpenProcess.restype = wintypes.HANDLE
+kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+
+SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
+MOST_CONTROLS = 250
+VALUE_LIMIT = 80
+
+# Windows UI Automation property numbers.
+NAME, KIND, ENABLED, OFFSCREEN, PASSWORD, RECT = 30005, 30003, 30010, 30022, 30019, 30001
+HAS_VALUE, VALUE, HAS_TOGGLE, TOGGLE, HAS_SELECT, SELECTED = 30043, 30045, 30041, 30086, 30036, 30079
+CACHED = (NAME, KIND, ENABLED, OFFSCREEN, PASSWORD, RECT, HAS_VALUE, VALUE, HAS_TOGGLE, TOGGLE, HAS_SELECT, SELECTED)
+KINDS = {50000: "Button", 50002: "CheckBox", 50003: "ComboBox", 50004: "Edit", 50005: "Hyperlink", 50007: "ListItem", 50011: "MenuItem",
+         50013: "RadioButton", 50015: "Slider", 50016: "Spinner", 50019: "TabItem", 50024: "TreeItem", 50029: "DataItem", 50030: "Document",
+         50031: "SplitButton"}
+WITH_VALUE = {"Edit", "ComboBox", "Document", "Spinner", "Slider"}
+
+
+@dataclass(frozen=True)
+class Window:
+    handle: int
+    title: str
+    process: str
+    pid: int
+
+    @property
+    def exists(self) -> bool:
+        return bool(user32.IsWindow(self.handle))
+
+
+@dataclass(frozen=True)
+class Control:
+    kind: str
+    name: str
+    value: str = ""
+    state: str = ""
+    password: bool = False
+    rect: tuple[int, int, int, int] = (0, 0, 0, 0)
+    element: Any = field(default=None, repr=False, compare=False)
+
+    def describe(self) -> str:
+        """The one line the model sees."""
+        text = f'{self.kind} "{self.name}"'
+        if self.password:
+            return text + " (password)"
+        shown = self.value or self.state
+        return f'{text} = "{shown}"' if shown else text
+
+
+def list_windows() -> list[Window]:
+    """Open windows a person could switch to, front to back."""
+    found: list[Window] = []
+
+    @_EnumProc
+    def visit(handle, _):
+        window = _describe(handle)
+        if window is not None:
+            found.append(window)
+        return True
+
+    user32.EnumWindows(visit, 0)
+    return found
+
+
+def front_window() -> Window | None:
+    return _describe(user32.GetForegroundWindow())
+
+
+def read_controls(window: Window) -> list[Control]:
+    """Usable controls in screen order. One request fetches everything, instead of one per control."""
+    client = auto.uiautomation._AutomationClient.instance().IUIAutomation
+    request = client.CreateCacheRequest()
+    for number in CACHED:
+        request.AddProperty(number)
+    usable = client.CreateAndCondition(client.CreatePropertyCondition(ENABLED, True), client.CreatePropertyCondition(OFFSCREEN, False))
+    kinds = client.CreateOrConditionFromArray([client.CreatePropertyCondition(KIND, number) for number in KINDS])
+    root = client.ElementFromHandle(window.handle)
+    elements = root.FindAllBuildCache(4, client.CreateAndCondition(usable, kinds), request)  # 4 = all descendants
+    controls = []
+    for index in range(elements.Length):
+        control = _control(elements.GetElement(index))
+        if control is not None:
+            controls.append(control)
+        if len(controls) >= MOST_CONTROLS:
+            break
+    return controls
+
+
+def _control(element) -> Control | None:
+    read = element.GetCachedPropertyValue
+    kind = KINDS.get(read(KIND), "")
+    name = _short(read(NAME))
+    if not kind or (not name and kind not in {"Edit", "Document"}):
+        return None
+    password = bool(read(PASSWORD))
+    value = state = ""
+    # A password is never read, not even its length.
+    if not password and kind in WITH_VALUE and read(HAS_VALUE):
+        value = _short(read(VALUE))
+    if read(HAS_TOGGLE):
+        state = {0: "Off", 1: "On"}.get(read(TOGGLE), "")
+    elif read(HAS_SELECT) and read(SELECTED):
+        state = "Selected"
+    left, top, width, height = (int(part) for part in read(RECT))
+    return Control(kind, name, value, state, password, (left, top, left + width, top + height), element)
+
+
+def _describe(handle) -> Window | None:
+    if not handle or not user32.IsWindowVisible(handle):
+        return None
+    cloaked = wintypes.DWORD()  # Store apps leave invisible windows behind; Windows calls them cloaked.
+    dwmapi.DwmGetWindowAttribute(handle, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+    kind, title = ctypes.create_unicode_buffer(256), ctypes.create_unicode_buffer(512)
+    user32.GetClassNameW(handle, kind, 256)
+    user32.GetWindowTextW(handle, title, 512)
+    if cloaked.value or kind.value in SHELL_CLASSES or not title.value.strip():
+        return None
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+    return Window(int(handle), title.value.strip(), _process_name(pid.value), pid.value)
+
+
+def _process_name(pid: int) -> str:
+    process = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not process:
+        return ""
+    try:
+        size = wintypes.DWORD(1024)
+        path = ctypes.create_unicode_buffer(size.value)
+        return path.value.rsplit("\\", 1)[-1] if kernel32.QueryFullProcessImageNameW(process, 0, path, ctypes.byref(size)) else ""
+    finally:
+        kernel32.CloseHandle(process)
+
+
+def _short(text) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= VALUE_LIMIT else text[: VALUE_LIMIT - 1] + "…"
