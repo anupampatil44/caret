@@ -380,7 +380,7 @@ class Engine:
             return model
 
     def runs_on(self) -> str:
-        return next((model.runs_on for model in self._running.values() if model.runs_on), "")
+        return " and ".join(dict.fromkeys(model.runs_on for model in list(self._running.values()) if model.runs_on))  # a full card can leave one model on the processor
 
     def rest(self) -> None:
         if self._running and time.monotonic() > self._until:
