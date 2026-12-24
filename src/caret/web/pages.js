@@ -105,7 +105,7 @@ function runPage(app, runId) {
   const read = state.reads && state.reads[chosen];
   return [
     back,
-    pageHead(run.task, `${when(run)} · ${elapsed(run.seconds)}${run.device ? ` · Ran on ${run.device}` : ""}`),
+    pageHead(run.task, `${when(run)} · ${elapsed(run.seconds)}${run.waited >= 1 ? ` · ${elapsed(run.waited)} waiting for you` : ""}${run.thinking >= 1 ? ` · ${elapsed(run.thinking)} thinking` : ""}${run.device ? ` · Ran on ${run.device}` : ""}`),
     h("div", { class: "run-tags" }, statusTag(run.status), h("span", { class: "muted" }, run.message)),
     run.steps.length > 0 && h("div", { class: "run-detail" },
       h("ol", { class: "timeline", "aria-label": "Steps" }, run.steps.map((step, index) => h("li", null,
@@ -141,6 +141,10 @@ function modelsPage(app) {
       : notice("warn", "alert", `${state.checked.name} did badly`, `It got ${state.checked.right} of ${state.checked.total} quick questions right, so Caret kept your current model.`, button("Use it anyway", { onClick: () => app.api.keep_model() }))),
     modelGroup(app, "decide", "Decision model", "Chooses what to click. Use a System One model."),
     modelGroup(app, "write", "Language model", "Works out what you mean and turns it into steps. Use any chat model."),
+    group("Memory", row(state.loaded ? "Models are loaded" : "Models aren't loaded", state.loaded
+      ? `They hold about ${(state.loaded.size / 1e9).toFixed(1)} GB on ${state.loaded.on === "the processor" ? "this PC's memory" : state.loaded.on}. Caret frees it after 3 minutes without a task.`
+      : "They use no memory now. Caret loads them when you open the bar, which takes a few seconds.",
+      button("Free memory now", { onClick: () => app.api.free_memory(), disabled: !state.loaded || !!state.job, focusKey: "free" }))),
     group("Speed", row("Use the graphics card", state.card ? `${state.card}. Caret switches to the processor by itself when the card is full or fails.` : "No separate graphics card with enough free memory, so Caret uses the processor.",
       toggle("Use the graphics card", state.settings.gpu, (value) => app.setting("gpu", value), "gpu"))),
   ];

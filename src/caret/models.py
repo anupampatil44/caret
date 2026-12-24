@@ -344,12 +344,13 @@ def check(model: LocalModel) -> Report:
 class Engine:
     """Keeps up to two models ready, and frees their memory when nobody has used them for a while."""
 
-    REST = 600
+    # Loading both again takes about 6 s, mostly hidden because it starts when the bar opens.
+    REST = 180
 
-    def __init__(self, use_gpu: bool = True):
-        self.device = "auto" if use_gpu else None
+    def __init__(self, use_gpu: bool = True, changed: Callable[[], None] = lambda: None):
+        self.device, self.changed = "auto" if use_gpu else None, changed
         self._running: dict[str, LocalModel] = {}
-        self._used = time.monotonic()
+        self._until = 0.0  # when to free the memory
         self._lock = threading.RLock()  # warm() runs beside the task
 
     def warm(self, apps: Sequence[str]) -> None:
@@ -367,12 +368,14 @@ class Engine:
     def _ready(self, job: str) -> LocalModel:
         with self._lock:
             source = chosen(job)
-            self._used = time.monotonic()
+            self._until = time.monotonic() + self.REST
             model = self._running.get(job)
             if model is None or model.model != source.path:
                 if model is not None:
                     model.close()
                 model = self._running[job] = load(source, self.device, job)
+                model.start()
+                self.changed()
             model.start()
             return model
 
@@ -380,15 +383,28 @@ class Engine:
         return next((model.runs_on for model in self._running.values() if model.runs_on), "")
 
     def rest(self) -> None:
-        if self._running and time.monotonic() - self._used > self.REST:
+        if self._running and time.monotonic() > self._until:
             self.close()
+
+    def leave(self, seconds: float = 30) -> None:
+        """Nobody asked for anything after all, so don't hold the memory for long."""
+        self._until = min(self._until, time.monotonic() + seconds)
+
+    def loaded(self) -> dict | None:
+        """What the Models page shows: the size of the loaded models and where they run."""
+        running = [model for model in list(self._running.values()) if model.running]
+        return {"size": sum(model.model.stat().st_size for model in running), "on": self.runs_on()} if running else None
 
     def close(self, wait: float = -1) -> None:
         if self._lock.acquire(timeout=wait):  # when quitting, Windows ends a model that is still starting
             try:
-                for model in self._running.values():
-                    model.close()
+                running = list(self._running.values())
                 self._running.clear()
+                for model in running:
+                    model.retired = True
+                    model.close()
+                if running:
+                    self.changed()
             finally:
                 self._lock.release()
 
