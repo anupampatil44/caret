@@ -18,7 +18,7 @@ The AI runs on your own PC. No account, no key, no subscription.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/demo-dark.gif">
-  <img src="docs/images/demo-light.gif" width="830" alt="Three short examples. Asked to open davinci, Caret searches the web for the name, then asks “Did you mean DaVinci Resolve?” with answers to choose from. Asked to open Notepad, write buy milk and save it as shopping, it ticks off each step. Asked to delete old-draft.txt, it waits until Allow is chosen.">
+  <img src="docs/images/demo-light.gif" width="830" alt="Three short examples. Asked to open davinci, Caret searches the web for the name, then asks “Did you mean DaVinci Resolve?” with answers to choose from and a box to type in. Asked to open Notepad, write buy milk and save it as shopping, it ticks off each step. Asked to delete old-draft.txt, it waits until Allow is chosen.">
 </picture>
 
 <sub>A walkthrough made from Caret's real screens with sample data, not a recording of a live run. Timing is approximate, and Notepad was already allowed.</sub>
@@ -29,7 +29,7 @@ The AI runs on your own PC. No account, no key, no subscription.
 
 - **It runs on your PC.** Two small AI models do the thinking, so your screen and files aren't sent to an AI service.
 - **It asks before anything risky.** Deleting, sending, buying, installing and signing in wait for your yes.
-- **It asks instead of guessing.** When a request isn't clear, you get one short question with answers to pick from.
+- **It asks instead of guessing.** When a request isn't clear, you get one short question. Pick an answer, or type what you meant.
 - **It takes no pictures of your screen.** It reads the names of buttons and fields, as a screen reader does.
 - **It does simple things directly.** Renaming a file or opening a website needs no AI and no clicking around.
 
@@ -82,7 +82,7 @@ Then pick your usual apps while the models download, or skip this:
 
 Name something Caret doesn't know, and it looks the name up, then lets you choose.
 
-<img src="docs/images/question.png" alt="A card asking “Did you mean DaVinci Resolve?” with four answers to choose from">
+<img src="docs/images/question.png" alt="A card asking “Did you mean DaVinci Resolve?” with answers to choose from and a box to type in">
 
 </td>
 <td width="50%" valign="top">
@@ -138,7 +138,7 @@ flowchart TD
   D -->|"no, or unclear"| Q["Caret asks what you meant"]
   E -->|"a name nobody here knows"| W["Looks the name up online"]
   W --> Q
-  Q -->|"you pick an answer"| B
+  Q -->|"you pick or type an answer"| B
   E --> F{"Is there a direct way<br/>to do this step?"}
   F -->|yes| H{"Is it risky,<br/>or a guess?"}
   F -->|no| G["Decision model picks<br/>one button or field"]
@@ -172,6 +172,7 @@ There is no telemetry. Your screen contents, files and full requests are never s
 | **You name something Caret doesn't know** | **That name, without asking first** | **Parallel, or Google if you chose it. Nothing if web help is off** |
 | You ask for a website or a search | The address or search words | That site, in your browser |
 | You click **Search in my browser** | The words it showed you | Google, in your browser |
+| You type a description of a name Caret looked up, such as `the video editor` | The name and what you typed | Google, in your browser |
 
 Every site and service you reach also sees your IP address.
 

@@ -101,6 +101,7 @@ Set up the project as in [Contributing](../CONTRIBUTING.md), and let Caret downl
 | `python benchmarks/vague.py` | Vague requests | |
 | `python benchmarks/steps.py` | Requests with several steps | |
 | `python benchmarks/clarify.py` | Questions | `--live` sends ten app names to Parallel |
+| `python benchmarks/typed.py` | Answers typed in your own words | |
 | `python benchmarks/settings.py` | Finding Windows settings | |
 | `python benchmarks/devices.py` | Speed of each graphics card and the processor | |
 | `python benchmarks/live.py` | Whole tasks in real apps | **Moves windows and types on your PC** |

@@ -47,8 +47,8 @@ CARD_SHOWN = {"text": "unsloth/Qwen3.5-4B-GGUF", "name": "unsloth/Qwen3.5-4B-GGU
 FRESH = {**store.DEFAULTS}
 
 
-def asking(task, title, facts, answers, no="No"):
-    return {"current": {"id": "9", "task": task, "status": "asking", "steps": [], "message": "", "undo": False, "ask": {"title": title, "facts": facts, "answers": answers, "no": no}}}
+def asking(task, title, facts, answers, no="No", box=False):
+    return {"current": {"id": "9", "task": task, "status": "asking", "steps": [], "message": "", "undo": False, "ask": {"title": title, "facts": facts, "answers": answers, "no": no, "box": box}}}
 
 
 # file name, page, width, height, what is different from STATE
@@ -62,8 +62,8 @@ SCENES = [
     ("remember", "float", 500, 190, asking("open youtube in chrome", "Always use Google Chrome for websites?", [["Done", "Opened youtube.com in Chrome."], ["Change it later", "Settings, Memory"]], [["yes", "Always"]])),
     ("bar", "float", 680, 412, {}),
     ("approval", "float", 500, 190, asking("delete old-draft.txt", "Move old-draft.txt to the Recycle Bin?", [["Where", r"In C:\Users\you\Documents"], ["Why ask", "This removes the file."]], [["yes", "Allow"]])),
-    ("question", "float", 500, 330, asking("open davinci", "Did you mean DaVinci Resolve?", [["You said", "open davinci"], ["Looked up", "“davinci” with Parallel"]],
-                                           [["a", "Search google for DaVinci Resolve"], ["b", "Search youtube for DaVinci Resolve tutorial"], ["c", "Search in my browser"]], "None of these")),
+    ("question", "float", 500, 372, asking("open davinci", "Did you mean DaVinci Resolve?", [["You said", "open davinci"], ["Looked up", "“davinci” with Parallel"]],
+                                           [["a", "Search google for DaVinci Resolve"], ["b", "Search youtube for DaVinci Resolve tutorial"], ["c", "Search in my browser"]], "Cancel", True)),
 ]
 
 BOTH = {"home"}  # also taken in light
