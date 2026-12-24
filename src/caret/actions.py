@@ -1,0 +1,520 @@
+"""Built-in actions: jobs Caret does directly instead of clicking through an app.
+
+`plan` turns a plain request into something to show and run, and changes nothing itself.
+It only answers when it understands the whole request, so half a request is never done.
+
+File rules: only inside your personal folders, never overwrite, never follow links,
+and delete only to the Recycle Bin after approval.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import re
+import stat
+import subprocess
+import time
+import uuid
+import winreg
+from collections.abc import Callable
+from ctypes import wintypes
+from dataclasses import dataclass
+from pathlib import Path
+
+from caret.apps import resolve_app
+
+
+@dataclass(frozen=True)
+class Done:
+    message: str
+    undo: Callable[[], None] | None = None
+
+
+@dataclass(frozen=True)
+class Plan:
+    """Something Caret can do. `approve` says why the user must agree first, and is empty when they need not."""
+
+    summary: str
+    run: Callable[[], Done]
+    detail: str = ""
+    approve: str = ""
+    finishes: bool = True  # False when this only gets to the right place, such as a settings page
+
+
+@dataclass(frozen=True)
+class Question:
+    text: str
+    options: tuple[str, ...] = ()
+
+
+class ActionError(Exception):
+    """The action was refused or failed. The message is safe to show."""
+
+
+# Folders ---------------------------------------------------------------------
+
+_KNOWN = {
+    "desktop": "B4BFCC3A-DB2C-424C-B029-7FE99A87C641", "documents": "FDD39AD0-238F-46AF-ADB4-6C85480369C7",
+    "downloads": "374DE290-123F-4565-9164-39C4925E467B", "pictures": "33E28130-4E1E-4676-835A-98395C3BC3BB",
+    "music": "4BD8D571-6D19-48D3-BE97-422220080E43", "videos": "18989B1D-99B5-455B-841C-AB7C74E4DDFC",
+}
+
+
+def personal_folders() -> dict[str, Path]:
+    """Asks Windows, because OneDrive and users can move these."""
+    shell32, ole32 = ctypes.WinDLL("shell32"), ctypes.WinDLL("ole32")
+    shell32.SHGetKnownFolderPath.argtypes = [ctypes.c_char_p, wintypes.DWORD, wintypes.HANDLE, ctypes.POINTER(ctypes.c_void_p)]
+    ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+    found = {}
+    for name, guid in _KNOWN.items():
+        pointer = ctypes.c_void_p()
+        if shell32.SHGetKnownFolderPath(uuid.UUID(guid).bytes_le, 0, None, ctypes.byref(pointer)) == 0 and pointer.value:
+            path = Path(ctypes.wstring_at(pointer.value))
+            if path.is_dir():
+                found[name] = path
+        ole32.CoTaskMemFree(pointer)
+    return found
+
+
+def _known(text: str, folders: dict[str, Path]) -> Path | None:
+    name = re.sub(r"^(?:my|the)\s+|\s+folder$", "", text.strip().casefold())
+    return folders.get(name) or folders.get(name + "s")
+
+
+def _inside(path: Path, folders: dict[str, Path]) -> bool:
+    """True when the real location, after following any links, is within a personal folder."""
+    real = os.path.normcase(os.path.realpath(path))
+    return any(real.startswith(os.path.normcase(os.path.realpath(folder)) + os.sep) for folder in folders.values())
+
+
+def _find(name: str, roots: list[Path], *, folder: bool = False, limit: int = 60_000, seconds: float = 6) -> list[Path]:
+    """Files (or folders) with this name, with or without the extension. Exact names win."""
+    wanted, exact, loose = name.casefold(), [], []
+    waiting, seen, deadline = list(roots), 0, time.monotonic() + seconds
+    while waiting:
+        try:
+            entries = list(os.scandir(waiting.pop(0)))
+        except OSError:
+            continue
+        for entry in entries:
+            seen += 1
+            if seen > limit or time.monotonic() > deadline:
+                raise ActionError("There are too many files to search. Say which folder it's in.")
+            try:
+                info = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            hidden = info.st_file_attributes & (stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM)
+            if hidden or info.st_reparse_tag in (stat.IO_REPARSE_TAG_SYMLINK, stat.IO_REPARSE_TAG_MOUNT_POINT):
+                continue
+            is_folder = entry.is_dir(follow_symlinks=False)
+            if is_folder:
+                waiting.append(Path(entry.path))
+            if is_folder == folder:
+                if entry.name.casefold() == wanted:
+                    exact.append(Path(entry.path))
+                elif not folder and Path(entry.name).stem.casefold() == wanted:
+                    loose.append(Path(entry.path))
+    return exact or loose
+
+
+# Understanding the request ---------------------------------------------------
+
+_PLACE = r"(?:my |the )?(?:desktop|documents?|downloads?|pictures|music|videos)(?: folder)?"
+_RESERVED = re.compile(r"(?:con|prn|aux|nul|com\d|lpt\d)(?:\..*)?", re.IGNORECASE)
+_PROGRAMS = {".exe", ".com", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msi", ".msix", ".appx", ".scr", ".hta",
+             ".reg", ".lnk", ".url", ".jar", ".py", ".pyw", ".cpl", ".msc", ".pif", ".inf", ".iso", ".img", ".vhd", ".vhdx", ".chm", ".application",
+             ".settingcontent-ms", ".library-ms", ".search-ms", ".appinstaller", ".gadget", ".xll"}
+
+
+def plan(request: str, folders: dict[str, Path] | None = None) -> Plan | Question | None:
+    """What a request would do, a question when it could mean several things, or None when it isn't a built-in job."""
+    text = " ".join(request.split())
+    text = re.sub(r"^(?:hey |ok )?(?:please |can you |could you |would you )*", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"(?:,? please)?[.!?]*$", "", text, flags=re.IGNORECASE)
+    folders = personal_folders() if folders is None else folders
+
+    def match(pattern: str) -> tuple[str, ...] | None:
+        found = re.fullmatch(pattern, text, re.IGNORECASE)
+        return tuple(part or "" for part in found.groups()) if found else None
+
+    setting = _setting(text)
+    if setting:
+        return setting
+    if found := match(r"rename (?:the )?(?:file |folder )?(.+) (?:to|as) (.+)"):
+        return _whole(found) and _rename(*found, folders)
+    if found := match(r"(move|copy) (?:the )?(?:file |folder )?(.+) (?:in)?to (.+)"):
+        return _whole(found) and _transfer(*found, folders)
+    if found := match(r"(?:delete|recycle|bin) (?:the )?(?:file |folder )?(.+)"):
+        return _whole(found) and _delete(found[0], folders)
+    if found := match(rf"(?:create|make|add) (?:a |an )?(?:new )?folder (?:called |named )?(.+?)(?: (?:in|on|inside) ({_PLACE}))?"):
+        return _whole(found) and _new_folder(*found, folders)
+    if found := match(rf"(?:write|save|put) [\"“](.+)[\"”] (?:to|in|into|as) (?:a (?:new )?(?:file|note) (?:called |named )?)?(.+?)(?: (?:in|on) ({_PLACE}))?"):
+        return _whole(found[1:]) and _new_note(*found, folders)
+    if found := match(r"(?:find|show me|where is|where's|locate) (?:the )?(?:file )?(.+)"):
+        return _whole(found) and _show(found[0], folders)
+    if found := match(r"(?:open|launch|start|go to|visit|show)(?: up)? (.+)"):
+        return _whole(found) and _open(found[0], folders)
+    return None
+
+
+def _whole(parts: tuple[str, ...]) -> bool | None:
+    """None when an unquoted name looks like a second instruction, such as "b.txt and email it to Sam"."""
+    unsure = any(part[:1] not in "\"“'" and re.search(r"\b(?:and|then)\b|[,;]", part, re.IGNORECASE) for part in parts if part)
+    return None if unsure else True
+
+
+def _bare(text: str) -> str:
+    return text.strip().strip("\"“”'").strip()
+
+
+def _new_name(text: str) -> str:
+    name = _bare(text)
+    if not name or len(name) > 200 or re.search(r'[<>:"/\\|?*\x00-\x1f]', name) or name.endswith((".", " ")) or _RESERVED.fullmatch(name):
+        raise ActionError(f"Windows doesn't allow the name “{name}”.")
+    return name
+
+
+def _locate(text: str, folders: dict[str, Path], *, either: bool = True) -> Path | Question:
+    """The one existing file or folder that is meant."""
+    roots, name = list(folders.values()), text
+    if place := re.fullmatch(rf"(.+?) (?:in|on|from) ({_PLACE})", text, re.IGNORECASE):
+        if folder := _known(place[2], folders):
+            name, roots = place[1], [folder]
+    name = _bare(name)
+    if "\\" in name or "/" in name:
+        path = Path(name)
+        if not path.is_absolute() or not path.exists() or not _inside(path, folders):
+            raise ActionError("Caret only works with files in your personal folders, such as Documents and Downloads.")
+        return path
+    found = _find(name, roots) or (_find(name, roots, folder=True) if either else [])
+    if not found:
+        raise ActionError(f"I couldn't find “{name}” in your personal folders.")
+    if len(found) > 1:
+        return Question(f"I found {len(found)} items called “{name}”. Which one?", tuple(str(path) for path in found[:8]))
+    if not _inside(found[0], folders):
+        raise ActionError("That item isn't really in your personal folders, so Caret won't touch it.")
+    return found[0]
+
+
+def _target_folder(text: str, folders: dict[str, Path]) -> Path | Question:
+    if known := _known(text, folders):
+        return known
+    name = re.sub(r"^(?:my|the)\s+|\s+folder$", "", _bare(text), flags=re.IGNORECASE)
+    found = _find(name, list(folders.values()), folder=True)
+    if not found:
+        raise ActionError(f"I couldn't find a folder called “{name}”.")
+    if len(found) > 1:
+        return Question(f"I found {len(found)} folders called “{name}”. Which one?", tuple(str(path) for path in found[:8]))
+    return found[0]
+
+
+# File actions ----------------------------------------------------------------
+
+
+def _rename(old: str, new: str, folders: dict[str, Path]) -> Plan | Question:
+    source = _locate(old, folders)
+    if isinstance(source, Question):
+        return source
+    name = _new_name(new)
+    if source.is_file() and not Path(name).suffix:
+        name += source.suffix
+    target = source.with_name(name)
+    changed = source.is_file() and target.suffix.casefold() != source.suffix.casefold()
+    if changed and target.suffix.casefold() in _PROGRAMS:
+        raise ActionError("Caret won't turn a file into a program.")
+    return _move_plan(source, target, f"Rename {source.name} to {name}", "This changes the file type, and it may stop opening." if changed else "")
+
+
+def _transfer(verb: str, what: str, where: str, folders: dict[str, Path]) -> Plan | Question:
+    source = _locate(what, folders)
+    if isinstance(source, Question):
+        return source
+    folder = _target_folder(where, folders)
+    if isinstance(folder, Question):
+        return folder
+    target = folder / source.name
+    if source.is_dir() and (folder == source or source in folder.parents):
+        raise ActionError("A folder can't go inside itself.")
+    if verb.casefold() == "move":
+        return _move_plan(source, target, f"Move {source.name} to {folder.name}")
+    if source.is_dir():
+        raise ActionError("Caret can't copy whole folders yet.")
+    _free(target)
+    before = _identity(source)
+
+    def run() -> Done:
+        _same(source, before)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        if not kernel32.CopyFileW(ctypes.c_wchar_p(str(source)), ctypes.c_wchar_p(str(target)), True):  # True = fail if it exists
+            raise ActionError(_reason(ctypes.get_last_error()))
+        made = _identity(target)
+        return Done(f"Copied {source.name} to {folder.name}.", lambda: _recycle(target, made))
+
+    return Plan(f"Copy {source.name} to {folder.name}", run, f"From {source.parent}")
+
+
+def _move_plan(source: Path, target: Path, summary: str, approve: str = "") -> Plan:
+    same_item = os.path.normcase(source) == os.path.normcase(target)  # only the capitals change
+    if source == target:
+        raise ActionError(f"{source.name} is already there.")
+    if not same_item:
+        _free(target)
+    before = _identity(source)
+
+    def run() -> Done:
+        _same(source, before)
+        _move(source, target)
+        return Done(f"{summary.replace('Rename', 'Renamed', 1).replace('Move', 'Moved', 1)}.", lambda: _move(target, source))
+
+    return Plan(summary, run, f"In {source.parent}", approve)
+
+
+def _delete(what: str, folders: dict[str, Path]) -> Plan | Question:
+    source = _locate(what, folders)
+    if isinstance(source, Question):
+        return source
+    if any(source == folder for folder in folders.values()):
+        raise ActionError("Caret won't delete a main folder.")
+    before = _identity(source)
+
+    def run() -> Done:
+        _recycle(source, before)
+        return Done(f"Moved {source.name} to the Recycle Bin. You can restore it from there.")
+
+    kind = "folder and everything in it" if source.is_dir() else "file"
+    return Plan(f"Move {source.name} to the Recycle Bin", run, f"In {source.parent}", f"This removes the {kind}.")
+
+
+def _new_folder(name: str, where: str, folders: dict[str, Path]) -> Plan:
+    parent = _known(where, folders) if where else folders.get("documents")
+    if parent is None:
+        raise ActionError("I couldn't find that folder.")
+    target = parent / _new_name(name)
+    _free(target)
+
+    def run() -> Done:
+        try:
+            target.mkdir()
+        except OSError as error:
+            raise ActionError(_reason(error.winerror)) from error
+        return Done(f"Created {target.name} in {parent.name}.", target.rmdir)
+
+    return Plan(f"Create a folder called {target.name} in {parent.name}", run)
+
+
+def _new_note(text: str, name: str, where: str, folders: dict[str, Path]) -> Plan:
+    parent = _known(where, folders) if where else folders.get("documents")
+    if parent is None:
+        raise ActionError("I couldn't find that folder.")
+    name = _new_name(name)
+    if not Path(name).suffix:
+        name += ".txt"
+    if Path(name).suffix.casefold() not in {".txt", ".md", ".csv"}:
+        raise ActionError("Caret can only write text files (.txt, .md or .csv) this way.")
+    target = parent / name
+    _free(target)
+
+    def run() -> Done:
+        try:
+            with open(target, "x", encoding="utf-8") as file:
+                file.write(text + "\n")
+        except OSError as error:
+            raise ActionError(_reason(error.winerror)) from error
+        made = _identity(target)
+        return Done(f"Saved {name} in {parent.name}.", lambda: _recycle(target, made))
+
+    return Plan(f"Write a new file called {name} in {parent.name}", run, text)
+
+
+def _show(what: str, folders: dict[str, Path]) -> Plan | Question | None:
+    if "." not in what and _bare(what) == what:
+        return None  # "find a good pizza place" is not a file
+    source = _locate(what, folders)
+    if isinstance(source, Question):
+        return source
+
+    def run() -> Done:
+        subprocess.Popen(f'explorer.exe /select,"{source}"')  # a Windows path cannot contain a quote
+        return Done(f"{source.name} is in {source.parent}.")
+
+    return Plan(f"Show {source.name} in File Explorer", run, str(source.parent))
+
+
+def _open(what: str, folders: dict[str, Path]) -> Plan | Question | None:
+    name = _bare(what)
+    if folder := _known(name, folders):
+        return Plan(f"Open {folder.name}", lambda: _start(str(folder), folder.name))
+    if re.fullmatch(r"(?:https?://)?(?:[a-z0-9-]+\.)+(?:com|org|net|io|gov|edu|dev|app|co|uk|in|ai|me|tv|info)(?:/\S*)?", name, re.IGNORECASE):
+        address = name if "://" in name else f"https://{name}"
+        return Plan(f"Open {name} in your browser", lambda: _start(address, name))
+    if re.search(r"\.\w{2,5}(?: |$)", name) or "\\" in name:
+        source = _locate(what, folders, either=False)
+        if isinstance(source, Question):
+            return source
+        if source.suffix.casefold() in _PROGRAMS:
+            raise ActionError("Caret doesn't run programs or scripts from your files. Open it yourself if you trust it.")
+        return Plan(f"Open {source.name}", lambda: _start(str(source), source.name), f"In {source.parent}")
+    app = resolve_app(re.sub(r"^(?:the )|(?: app)$", "", name, flags=re.IGNORECASE))
+    if app is None:
+        return None
+    return Plan(f"Open {app.name}", lambda: _start(app.target, app.name))
+
+
+# Settings --------------------------------------------------------------------
+
+PAGES = {
+    "Background (wallpaper)": ("ms-settings:personalization-background", r"(?:desktop )?(?:wallpaper|background)"),
+    "Bluetooth": ("ms-settings:bluetooth", r"bluetooth"),
+    "Wi-Fi": ("ms-settings:network-wifi", r"wi-?fi"),
+    "Windows Update": ("ms-settings:windowsupdate", r"(?:windows |system |pc )?updates?"),
+    "Display (brightness, scale, resolution)": ("ms-settings:display", r"(?:display|screen|brightness|screen resolution|text size)"),
+    "Night light": ("ms-settings:nightlight", r"night light"),
+    "Sound (volume, speakers, microphone)": ("ms-settings:sound", r"(?:sound|audio|volume|speakers?|microphone)"),
+    "Notifications and do not disturb": ("ms-settings:notifications", r"(?:notifications?|do not disturb)"),
+    "Battery and power": ("ms-settings:powersleep", r"(?:battery|power|sleep)"),
+    "Storage": ("ms-settings:storagesense", r"(?:storage|disk space)"),
+    "Installed apps (uninstall)": ("ms-settings:appsfeatures", r"installed apps"),
+    "Default apps": ("ms-settings:defaultapps", r"default (?:apps|browser)"),
+    "Startup apps": ("ms-settings:startupapps", r"startup apps"),
+    "Date and time": ("ms-settings:dateandtime", r"(?:date and time|date|time ?zone|clock)"),
+    "Language and keyboard": ("ms-settings:regionlanguage", r"(?:language|keyboard)"),
+    "Mouse": ("ms-settings:mousetouchpad", r"mouse"),
+    "Printers and scanners": ("ms-settings:printers", r"(?:printers?|scanners?)"),
+    "VPN": ("ms-settings:network-vpn", r"vpn"),
+    "Taskbar": ("ms-settings:taskbar", r"taskbar"),
+    "Accessibility": ("ms-settings:easeofaccess", r"accessibility"),
+}
+DARK, LIGHT, OTHER = "Turn on dark mode", "Turn on light mode", "Something else, not a Windows setting"
+
+
+def _setting(text: str) -> Plan | None:
+    if re.fullmatch(r"(?:(?:turn|switch) on|enable|use|switch to|change to|set) (?:the )?dark (?:mode|theme)(?: (?:in|on|for) (?:windows|my (?:pc|computer|laptop)))?", text, re.IGNORECASE):
+        return _theme(dark=True)
+    if re.fullmatch(r"(?:(?:turn|switch) off|disable) (?:the )?dark (?:mode|theme)|(?:(?:turn|switch) on|enable|use|switch to|change to) (?:the )?light (?:mode|theme)", text, re.IGNORECASE):
+        return _theme(dark=False)
+    for name, (_, words) in PAGES.items():
+        if re.fullmatch(rf"(?:(?:turn|switch) (?:on|off)|open|show|go to|change|adjust|check(?: for)?|set) (?:my |the )?{words}(?: settings?)?", text, re.IGNORECASE):
+            return _page(name)
+    return None
+
+
+def plan_with_model(model, request: str) -> Plan | None:
+    """For settings asked in other words, such as "my eyes hurt, make the screen dark"."""
+    options = [DARK, LIGHT, *PAGES, OTHER]
+    odds = model.ask({"request": request}, "Which Windows setting is this request about? Choose something else if it is not clearly about one of these settings.", options)
+    best = max(range(len(odds)), key=odds.__getitem__)
+    if options[best] == OTHER or odds[best] < 0.5:  # measured with benchmarks/settings_words.py
+        return None
+    if options[best] not in (DARK, LIGHT):
+        return _page(options[best])
+    # Opening a page is harmless, but this changes something, so leave "don't" and two-part requests alone.
+    if re.search(r"\b(?:and|then|not|never|without)\b|n['’]t\b|;", request, re.IGNORECASE):
+        return None
+    return _theme(options[best] == DARK)
+
+
+def _page(name: str) -> Plan:
+    title = name.split(" (")[0]
+    return Plan(f"Open {title} settings", lambda: _start(PAGES[name][0], f"{title} settings"), finishes=False)
+
+
+_THEME = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+
+
+def _theme(dark: bool) -> Plan:
+    mode = "dark" if dark else "light"
+
+    def run() -> Done:
+        before = _read_theme()
+        wanted = dict.fromkeys(before, 0 if dark else 1)
+        _write_theme(wanted)
+        if _read_theme() != wanted:
+            raise ActionError("Windows didn't keep that change. Your PC may be managed by an organization.")
+        return Done(f"Windows is now in {mode} mode.", lambda: _write_theme(before))
+
+    return Plan(f"Turn on {mode} mode", run, "For Windows and your apps")
+
+
+def _read_theme() -> dict[str, int]:
+    found = {"AppsUseLightTheme": 1, "SystemUsesLightTheme": 1}
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _THEME) as key:
+            for name in found:
+                try:
+                    found[name] = int(winreg.QueryValueEx(key, name)[0])
+                except FileNotFoundError:
+                    pass
+    except FileNotFoundError:
+        pass
+    return found
+
+
+def _write_theme(values: dict[str, int]) -> None:
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, _THEME, 0, winreg.KEY_SET_VALUE) as key:
+        for name, value in values.items():
+            winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, value)
+    # Tell open windows to redraw, as Settings does.
+    ctypes.windll.user32.SendMessageTimeoutW(wintypes.HWND(0xFFFF), 0x001A, wintypes.WPARAM(0), ctypes.c_wchar_p("ImmersiveColorSet"), 0x0002, 200, None)
+
+
+# Windows calls ---------------------------------------------------------------
+
+
+def _start(target: str, name: str) -> Done:
+    try:
+        os.startfile(target)
+    except OSError as error:
+        raise ActionError(f"Windows couldn't open {name}.") from error
+    return Done(f"Opened {name}.")
+
+
+def _identity(path: Path) -> tuple[int, int, int]:
+    info = os.stat(path, follow_symlinks=False)
+    return info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _same(path: Path, before: tuple[int, int, int]) -> None:
+    """What was shown for approval must be what gets changed."""
+    try:
+        now = _identity(path)
+    except OSError as error:
+        raise ActionError(f"{path.name} isn't there any more.") from error
+    if now != before:
+        raise ActionError(f"{path.name} changed since you were asked, so nothing was done.")
+
+
+def _free(target: Path) -> None:
+    if os.path.lexists(target):
+        raise ActionError(f"There's already a {target.name} in {target.parent.name}, and Caret won't replace it.")
+
+
+def _move(source: Path, target: Path) -> None:
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    # 2 = allow another drive. Without the replace flag, Windows refuses to overwrite.
+    if not kernel32.MoveFileExW(ctypes.c_wchar_p(str(source)), ctypes.c_wchar_p(str(target)), 2):
+        raise ActionError(_reason(ctypes.get_last_error()))
+
+
+class _FileOperation(ctypes.Structure):
+    _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", ctypes.c_wchar_p), ("pTo", ctypes.c_wchar_p), ("fFlags", wintypes.WORD),
+                ("fAnyOperationsAborted", wintypes.BOOL), ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", ctypes.c_wchar_p)]
+
+
+def _recycle(path: Path, before: tuple[int, int, int]) -> None:
+    _same(path, before)
+    if ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(path.anchor)) != 3:  # 3 = a fixed drive
+        raise ActionError("That drive has no Recycle Bin, so Caret won't delete from it.")
+    # Allow undo, no confirmation, silent, and warn rather than delete for good.
+    names = ctypes.create_unicode_buffer(str(path) + "\0")  # the list of files ends with two empty characters
+    operation = _FileOperation(None, 3, ctypes.cast(names, ctypes.c_wchar_p), None, 0x0040 | 0x0010 | 0x0004 | 0x4000, False, None, None)
+    result = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(operation))
+    if result or operation.fAnyOperationsAborted or path.exists():
+        raise ActionError(f"Windows couldn't move {path.name} to the Recycle Bin. It may be open in another app.")
+
+
+def _reason(code: int | None) -> str:
+    return {5: "Windows didn't allow that change.", 32: "That file is open in another app. Close it and try again.",
+            80: "Something with that name is already there, so nothing was replaced.", 183: "Something with that name is already there, so nothing was replaced.",
+            112: "The disk is full."}.get(code or 0, "Windows couldn't make that change.")

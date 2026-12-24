@@ -13,7 +13,7 @@ from pathlib import Path
 from harness.agent import probe_model
 from harness.chat import ChatEvent, ChatSession
 from harness.config import DEFAULT_MODELS, PROVIDERS
-from harness.apps import app_from_request
+from caret.apps import app_from_request
 from harness.execute import SessionDesktop, launch_app
 from harness.observe import Target, list_windows, window_label
 from harness.providers import build_provider

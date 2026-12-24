@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from harness.actions import TYPABLE, Action, looks_secret
 from harness.observe import Observation
-from harness.apps import resolve_app
+from caret.apps import resolve_app
 from harness.routing import canonical_app
 
 

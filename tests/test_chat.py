@@ -155,7 +155,7 @@ def test_retired_lite_model_is_replaced(tmp_path, monkeypatch):
 
 
 def test_open_app_rejects_unknown_programs(monkeypatch):
-    from harness.apps import InstalledApp, resolve_app
+    from caret.apps import InstalledApp, resolve_app
     from harness.guard import guard
 
     catalog = [
@@ -177,7 +177,7 @@ def test_open_app_rejects_unknown_programs(monkeypatch):
 
 
 def test_email_request_searches_installed_apps():
-    from harness.apps import InstalledApp, app_from_request
+    from caret.apps import InstalledApp, app_from_request
 
     catalog = [
         InstalledApp("Google Chrome", r"C:\chrome\chrome.exe", "uninstall"),
@@ -189,7 +189,7 @@ def test_email_request_searches_installed_apps():
 
 
 def test_shortcut_and_exe_for_the_same_app_are_one_match():
-    from harness.apps import InstalledApp, resolve_app
+    from caret.apps import InstalledApp, resolve_app
 
     catalog = [
         InstalledApp("chrome", r"C:\chrome\chrome.exe", "app_path"),
@@ -201,7 +201,7 @@ def test_shortcut_and_exe_for_the_same_app_are_one_match():
 
 
 def test_shell_is_never_an_installed_match():
-    from harness.apps import InstalledApp, resolve_app
+    from caret.apps import InstalledApp, resolve_app
 
     catalog = [
         InstalledApp("Windows PowerShell", r"C:\Windows\System32\powershell.exe", "shortcut"),
@@ -280,7 +280,7 @@ def test_missing_window_does_not_dump_a_path():
 
 
 def test_store_request_finds_microsoft_store():
-    from harness.apps import InstalledApp, app_from_request
+    from caret.apps import InstalledApp, app_from_request
 
     catalog = [
         InstalledApp("Microsoft Store", r"C:\Store\Store.exe", "shortcut"),

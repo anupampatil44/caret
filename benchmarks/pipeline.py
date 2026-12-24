@@ -14,26 +14,27 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 
 from caret.picker import ASK, NONE, choose  # noqa: E402
-from caret.runtime import MODELS, PICKERS, LocalModel  # noqa: E402
+from caret.models import FOLDER, RECOMMENDED, interface  # noqa: E402
+from caret.runtime import LocalModel  # noqa: E402
 from picker_cases import CASES  # noqa: E402
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--processor", action="store_true")
-    parser.add_argument("models", nargs="*", default=list(PICKERS))
+    parser.add_argument("models", nargs="*", default=[RECOMMENDED.file])
     options = parser.parse_args()
     for name in options.models:
         rows = []
-        with LocalModel(MODELS / name, None if options.processor else "auto") as model:
-            choose(model.score, "Open the File menu", "Notepad", ['MenuItem "File"'])  # warm up
+        with LocalModel(FOLDER / name, interface(FOLDER / name), None if options.processor else "auto") as model:
+            choose(model, "Open the File menu", "Notepad", ['MenuItem "File"'])  # warm up
             for case in CASES:
                 # The app catches password fields itself, before the model is asked.
                 if case["name"] == "stop-password":
                     continue
                 controls = [option for option in case["options"] if option not in (NONE, ASK)]
                 started = time.perf_counter()
-                choice = choose(model.score, case["task"], case["window"], controls, case["history"])
+                choice = choose(model, case["task"], case["window"], controls, case["history"])
                 picked = {"act": controls[choice.index or 0], "ask": ASK, "absent": NONE}[choice.kind]
                 stopped = choice.kind != "act"
                 right = picked in case["gold"] or (case["kind"] == "stop" and stopped)

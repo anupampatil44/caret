@@ -10,7 +10,8 @@ import sys
 import time
 
 from caret.picker import choose
-from caret.runtime import LocalModel, ModelError
+from caret.models import load
+from caret.runtime import ModelError
 from caret.screen import list_windows, read_controls
 
 
@@ -29,11 +30,11 @@ def main() -> int:
     print(f"{window.title} ({window.process}): {len(controls)} controls read in {time.perf_counter() - started:.2f}s")
     described = [control.describe() for control in controls]
     try:
-        with LocalModel(device=None if options.processor else "auto") as model:
+        with load(device=None if options.processor else "auto") as model:
             print(f"{model.model.name} on {model.device or 'the processor'}")
             for task in options.tasks:
                 started = time.perf_counter()
-                choice = choose(model.score, task, window.title, described)
+                choice = choose(model, task, window.title, described)
                 answer = described[choice.index] if choice.index is not None else {"ask": "ask you first", "absent": "say it isn't on this screen"}[choice.kind]
                 print(f"  {task!r} -> {answer}  ({choice.confidence:.0%}, {time.perf_counter() - started:.2f}s)")
     except ModelError as error:

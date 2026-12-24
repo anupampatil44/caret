@@ -8,7 +8,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 from harness.actions import Action, literal_sendkeys, to_sendkeys
-from harness.apps import InstalledApp, resolve_app
+from caret.apps import InstalledApp, resolve_app
 from harness.errors import ActionError
 from harness.observe import Observation, Target, capture, list_windows, resolve_window, runtime_id, short_role, top_level
 from harness.routing import APP_CATALOG, canonical_app

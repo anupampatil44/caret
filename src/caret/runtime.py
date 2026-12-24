@@ -1,4 +1,7 @@
-"""Runs the built-in model: one llama-server process that only this app can talk to."""
+"""Runs a decision model: one llama-server process that only this app can talk to.
+
+A decision model never writes text here. It is given options and returns how likely each is.
+"""
 
 from __future__ import annotations
 
@@ -12,25 +15,22 @@ import socket
 import subprocess
 import time
 import urllib.request
+from collections.abc import Sequence
 from ctypes import wintypes
 from pathlib import Path
 
 HOME = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Caret"
 SERVER = HOME / "runtime" / "llama" / "llama-server.exe"
-MODELS = HOME / "models"
-# Best first. The larger one is clearly better at choosing; see benchmarks/results.
-PICKERS = ("OneJev1.6-4B.Q4_K_M.gguf", "OneJev1.6-0.8B.Q8_0.gguf")
+LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+SYSTEM = ("Apply the question to the state. Choose exactly one of the listed options. "
+          "Respond with only its uppercase letter, with no explanation or reasoning.")
+
+# A yes/no question with what each answer means.
+YesNo = tuple[str, str, str]
 
 
 class ModelError(Exception):
-    """The built-in model is missing or did not start. The message is safe to show."""
-
-
-def find_picker() -> Path:
-    for name in PICKERS:
-        if (MODELS / name).is_file():
-            return MODELS / name
-    raise ModelError("The built-in model isn't installed yet.")
+    """The model is missing or did not work. The message is safe to show."""
 
 
 def find_gpu() -> str | None:
@@ -46,29 +46,69 @@ def find_gpu() -> str | None:
     return None
 
 
-class LocalModel:
-    """Starts the server on first use. Call `close` when done."""
+def letters_prompt(state: dict, question: str, options: Sequence[str]) -> str:
+    """OneJev's published format, for models that answer with an option letter."""
+    labels = LETTERS[: len(options)]
+    listed = "\n".join(f"{label}. {text}" for label, text in zip(labels, options))
+    user = _plain(f"<state>\n{json.dumps(state, ensure_ascii=False, indent=2)}\n</state>\n\nQuestion: {question}\n\n"
+                  f"Options:\n{listed}\n\nAnswer with one letter: {', '.join(labels)}.")
+    return (f"<|im_start|>system\n{SYSTEM}<|im_end|>\n<|im_start|>user\n{user}<|im_end|>\n"
+            "<|im_start|>assistant\n<think>\n\n</think>\n\n")
 
-    def __init__(self, model: Path | None = None, device: str | None = "auto"):
-        self.model = model or find_picker()
+
+class LocalModel:
+    """Starts the server on first use. Call `close` when done.
+
+    `interface` is "letters" for OneJev-style models, or "systemone" for models whose file
+    carries a decision head that llama-server serves itself.
+    """
+
+    def __init__(self, model: Path, interface: str = "letters", device: str | None = "auto"):
+        self.model = model
+        self.interface = interface
         self.device = find_gpu() if device == "auto" else device
         self._process: subprocess.Popen | None = None
         self._job = None
         self._key = secrets.token_urlsafe(24)
         self._url = ""
 
-    def start(self, timeout: float = 120) -> None:
+    def ask(self, state: dict, question: str, options: Sequence[str]) -> list[float]:
+        """The probability of each option, in the order given."""
+        if self.interface == "letters":
+            return self._letters(letters_prompt(state, question, options), LETTERS[: len(options)])
+        # Two controls can share a name, but this interface needs every option to be different.
+        names: list[str] = []
+        for option in options:
+            name, copy = _plain(option), 2
+            while name in names:
+                name, copy = f"{_plain(option)} ({copy})", copy + 1
+            names.append(name)
+        answer = self._decide(state, {"type": "choice", "instructions": question, "criteria": dict.fromkeys(names)})
+        return [float(answer["probabilities"].get(name, 0.0)) for name in names]
+
+    def yes(self, state: dict, question: YesNo) -> float:
+        """The probability that the answer is yes."""
+        if self.interface == "letters":
+            return self.ask(state, question[0], question[1:])[0]
+        return float(self._decide(state, {"type": "noul", "instructions": question[0], "criteria": {"true": question[1], "false": question[2]}})["noul"])
+
+    def start(self, timeout: float = 180) -> None:
         if self._process is not None and self._process.poll() is None:
             return
         if not SERVER.is_file():
             raise ModelError("The model runtime isn't installed yet.")
+        if not self.model.is_file():
+            raise ModelError("That model isn't on this PC.")
+        self.close()
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
         self._url = f"http://127.0.0.1:{port}"
         where = ["--device", self.device, "-ngl", "99"] if self.device else ["--device", "none", "-ngl", "0"]
+        # Decision heads need the whole question in one batch.
+        batch = ["-b", "4096", "-ub", "4096"] if self.interface == "systemone" else []
         self._process = subprocess.Popen(
-            [str(SERVER), "-m", str(self.model), "--host", "127.0.0.1", "--port", str(port), "-c", "8192", "-np", "1", *where],
+            [str(SERVER), "-m", str(self.model), "--host", "127.0.0.1", "--port", str(port), "-c", "8192", "-np", "1", *where, *batch],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW,
             # Passed in the environment so the key does not show in the process list.
             env={**os.environ, "LLAMA_API_KEY": self._key},
@@ -77,7 +117,7 @@ class LocalModel:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self._process.poll() is not None:
-                raise ModelError("The built-in model stopped while starting. Your PC may be low on memory.")
+                raise ModelError("The model stopped while starting. It may be too big for this PC, or a kind Caret can't run.")
             try:
                 with urllib.request.urlopen(self._url + "/health", timeout=2) as reply:
                     if reply.status == 200:
@@ -85,25 +125,7 @@ class LocalModel:
             except OSError:
                 time.sleep(0.1)
         self.close()
-        raise ModelError("The built-in model took too long to start.")
-
-    def score(self, prompt: str, labels: str) -> list[float]:
-        """How strongly the model prefers each one-letter label as the answer. Sums to 1."""
-        self.start()
-        body = {"prompt": prompt, "n_predict": 1, "n_probs": 200, "temperature": 0.0, "cache_prompt": True}
-        request = urllib.request.Request(self._url + "/completion", json.dumps(body).encode(),
-                                         {"Content-Type": "application/json", "Authorization": f"Bearer {self._key}"})
-        try:
-            with urllib.request.urlopen(request, timeout=120) as reply:
-                top = json.load(reply)["completion_probabilities"][0]["top_logprobs"]
-        except (OSError, KeyError, IndexError, ValueError) as error:
-            raise ModelError("The built-in model didn't answer.") from error
-        found = {item["token"]: math.exp(item["logprob"]) for item in top}
-        raw = [found.get(label, 0.0) for label in labels]
-        total = sum(raw)
-        if total <= 0:
-            raise ModelError("The built-in model gave an answer Caret can't use.")
-        return [value / total for value in raw]
+        raise ModelError("The model took too long to start.")
 
     def close(self) -> None:
         if self._process is not None and self._process.poll() is None:
@@ -123,6 +145,42 @@ class LocalModel:
 
     def __exit__(self, *_) -> None:
         self.close()
+
+    def _letters(self, prompt: str, labels: str) -> list[float]:
+        reply = self._post("/completion", {"prompt": prompt, "n_predict": 1, "n_probs": 200, "temperature": 0.0, "cache_prompt": True})
+        try:
+            found = {item["token"]: math.exp(item["logprob"]) for item in reply["completion_probabilities"][0]["top_logprobs"]}
+        except (KeyError, IndexError, TypeError) as error:
+            raise ModelError("The model gave an answer Caret can't use.") from error
+        raw = [found.get(label, 0.0) for label in labels]
+        if sum(raw) <= 0:
+            raise ModelError("The model gave an answer Caret can't use.")
+        return [value / sum(raw) for value in raw]
+
+    def _decide(self, state: dict, question: dict) -> dict:
+        safe = json.loads(_plain(json.dumps(state, ensure_ascii=False)))
+        reply = self._post("/v1/systemone", {"state": safe, "questions": {"q": question}})
+        try:
+            answer = reply["answers"]["q"]
+            answer["noul" if question["type"] == "noul" else "probabilities"]
+        except (KeyError, TypeError) as error:
+            raise ModelError("The model gave an answer Caret can't use.") from error
+        return answer
+
+    def _post(self, path: str, body: dict) -> dict:
+        self.start()
+        request = urllib.request.Request(self._url + path, json.dumps(body).encode(),
+                                         {"Content-Type": "application/json", "Authorization": f"Bearer {self._key}"})
+        try:
+            with urllib.request.urlopen(request, timeout=120) as reply:
+                return json.load(reply)
+        except (OSError, ValueError) as error:
+            raise ModelError("The model didn't answer.") from error
+
+
+def _plain(text: str) -> str:
+    """Text from other apps must not be able to end our message and start a new one."""
+    return text.replace("<|", "< |")
 
 
 class _BasicLimits(ctypes.Structure):
