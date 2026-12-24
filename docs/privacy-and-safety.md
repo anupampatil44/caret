@@ -1,0 +1,116 @@
+# Privacy and safety
+
+What Caret asks about, what it refuses, what leaves your PC, and how to delete everything.
+
+## When Caret asks first
+
+| Before it… | You see |
+| --- | --- |
+| Deletes a file or folder | What it is and where it is. It goes to the Recycle Bin |
+| Changes a file's type, such as `.txt` to `.csv` | A warning that it may stop opening |
+| Presses a button whose name suggests a risk | The button and the app. This covers words such as send, post, share, buy, pay, book, delete, install, sign in, allow, confirm, replace and restart |
+| Presses Enter after typing in any app but Notepad | A note that this may send what was typed |
+| Changes a file or a Windows setting after guessing what a short request meant | "This is Caret's best guess at what you mean" |
+| Uses an app for the first time | *Allow once*, *Always allow* or *No* |
+
+Nothing happens until you choose. There is no time limit, and pressing Stop counts as no.
+
+For more control, turn on **Settings > Approvals > Ask before every step**. To block an app completely, set it to **Never** under **Permissions**. An app appears there after you choose *Always allow* for it.
+
+![An approval before deleting a file](images/approval.png)
+
+**Where this can fail.** Caret judges a button by its name, in English. A risky button with an unusual name, or in another language, may not be caught. Watch Caret when the result matters.
+
+## What Caret won't do
+
+- **Touch files outside your personal folders:** Desktop, Documents, Downloads, Pictures, Music and Videos. A link inside them that leads elsewhere doesn't count.
+- **Replace a file.** If the name is taken, it stops.
+- **Delete for good.** If a drive has no Recycle Bin, it doesn't delete.
+- **Change a file that changed after you were asked.**
+- **Run programs or scripts from your folders,** or rename a file into one.
+- **Type or read passwords.**
+- **Use terminals, the registry editor, Task Manager or common password managers,** such as 1Password, Bitwarden, KeePass, LastPass and Dashlane.
+- **Press the Windows key,** or control apps running as administrator.
+
+Renaming, moving and copying files can be undone from the card right after the task, until you start another one. So can new folders, volume changes and dark mode. Clicks and typing inside an app can't.
+
+## What leaves your PC
+
+Caret has no telemetry, no account and no server of its own. Your screen contents, files and full requests are never sent to an AI service.
+
+| When | What is sent | Where |
+| --- | --- | --- |
+| First run | A download request | GitHub and Hugging Face |
+| You look up or download another model | The model's name | Hugging Face |
+| You name something Caret doesn't know | That name, without asking first | Parallel, or Google if you chose it. Nothing if web help is off |
+| You ask for a website or a search | The address or search words | That site, in your browser |
+| You click **Search in my browser** | The words Caret showed you | Google, in your browser |
+
+Every site and service you reach also sees your IP address.
+
+### Web help
+
+Change it under **Settings > Privacy**.
+
+![The Settings page, with shortcuts, approvals, memory and privacy](images/settings.png)
+
+| Choice | How it works | What to know |
+| --- | --- | --- |
+| **Parallel** (default) | Sends the name to Parallel's search service | Parallel may use search words for training. See its [terms](https://parallel.ai/customer-terms) and [privacy policy](https://parallel.ai/privacy-policy). It isn't clear that its terms cover apps like this one, so access could stop |
+| **Google** | Reads a normal results page in a hidden window, without your Google account or cookies | Google doesn't allow automated searches and may show a robot check. Caret then stops, and doesn't try to get past it |
+| **Off** | Caret never searches by itself | It asks a plain question, or says it couldn't find the app |
+
+The card shows each search while it runs:
+
+![A card saying Searching the web for “obs”, with a Stop button](images/searching.png)
+
+**What can be sent:** the unknown name from your request, at most 60 characters, and one search per request. Parallel also gets a fixed phrase asking what the name is, and Caret's version number.
+
+**What is never sent:** the rest of your request, window titles, screen text, file contents, history or saved preferences.
+
+**Names that are held back:**
+
+- file names and paths, and the name of any file in your personal folders;
+- email and web addresses;
+- phone numbers and long numbers;
+- anything in quotes, or that you asked Caret to type or send;
+- anything you call "my", such as "my journal".
+
+These rules look at how the words are written. **A private name that looks like an app name can still be sent.** Turn on **Ask before searching** to see the words first, or turn web help off.
+
+**What comes back is treated as untrusted.** It can help word a question, and nothing more. It can't become a step by itself, save a preference or skip an approval. An answer based on it can only open or search for something, and only after you pick it. The text appears in **Activity** until Caret closes, so you can see what was used.
+
+### The models
+
+They run in a separate process on your PC, reachable only from your PC and protected by a new random key each time. Windows closes it if Caret crashes. Downloads are fixed to one exact version and checked by fingerprint, and Caret never runs code from a model's repository.
+
+## What is stored, and where
+
+Everything is in `%LOCALAPPDATA%\Caret`. Paste that into File Explorer's address bar to see it.
+
+| Item | What's in it |
+| --- | --- |
+| `settings.json` | Settings, app permissions, your default apps and what your own names mean |
+| `history.jsonl` | Each request as you typed it, its steps, result and time, and the graphics card or processor used |
+| `models.json` | Which models you chose |
+| `models\`, `runtime\` | The AI models and the program that runs them |
+| `caret.log` | Errors since Caret last started |
+
+These are ordinary files and aren't encrypted, so anyone who can use your Windows account can read them. **History keeps your full request**, including any text you asked Caret to type.
+
+What Caret read from your screen is different: it's kept in memory for the last 50 tasks and is gone when Caret closes.
+
+Each history entry carries a fingerprint of the one before, so an edited entry, or one removed from the middle, shows when you export. This catches accidents and simple edits. It can't stop someone from rebuilding the whole file.
+
+## Deleting it
+
+| To delete | Do this |
+| --- | --- |
+| History | **Settings > Privacy > Delete history** |
+| Default apps and remembered names | **Settings > Memory**, one at a time or **Forget everything** |
+| A model you added | **Models > Remove** |
+| Everything | Uninstall from **Settings > Apps > Installed apps** in Windows, and answer **Yes** when asked about models, settings and history. You can also quit Caret and delete the folder above |
+
+## Reporting a security problem
+
+Please don't put the details in a public issue. Open an issue that says only that you found a security problem, and ask for a private way to share it.

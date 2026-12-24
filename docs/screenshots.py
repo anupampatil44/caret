@@ -28,8 +28,8 @@ def run(number, task, status, seconds, message, steps):
 
 
 RUNS = [
-    run(5, "Open Notepad, write buy milk and save it as groceries", "done", 4.2, "Saved groceries.txt in Documents.", STEPS),
-    run(4, "rename invoice.pdf to may.pdf and move it to Documents", "done", 0.9, "Moved may.pdf to Documents.", [{"title": "Renamed invoice.pdf to may.pdf.", "app": "Files", "at": 0.4}]),
+    run(5, "Open Notepad, write buy milk and save it as groceries", "done", 4.2, "Typed 8 characters. Saved groceries.txt in Documents.", STEPS),
+    run(4, "rename invoice.pdf to may.pdf and move it to Documents", "done", 0.9, "Renamed invoice.pdf to may.pdf. Moved may.pdf to Documents.", [{"title": "Renamed invoice.pdf to may.pdf.", "app": "Files", "at": 0.8}, {"title": "Moved may.pdf to Documents.", "app": "Files", "at": 0.9}]),
     run(3, "delete old-draft.txt", "stopped", 3.1, "Stopped. Nothing more will happen.", []),
     run(2, "turn on dark mode", "done", 0.3, "Windows is now in dark mode.", [{"title": "Windows is now in dark mode.", "app": "Settings", "at": 0.3}]),
 ]
@@ -48,7 +48,7 @@ FRESH = {**store.DEFAULTS}
 
 
 def asking(task, title, facts, answers, no="No"):
-    return {"current": {"id": "9", "task": task, "status": "asking", "started": time.time() - 2, "steps": [], "message": "", "undo": False, "ask": {"title": title, "facts": facts, "answers": answers, "no": no}}}
+    return {"current": {"id": "9", "task": task, "status": "asking", "steps": [], "message": "", "undo": False, "ask": {"title": title, "facts": facts, "answers": answers, "no": no}}}
 
 
 # file name, page, width, height, what is different from STATE
@@ -58,25 +58,48 @@ SCENES = [
     ("settings", "main", 1040, 1190, {"page": "settings"}),
     ("welcome", "main", 1040, 720, {"installed": False, "settings": {**FRESH, "theme": "dark"}}),
     ("defaults", "main", 1040, 720, {"installed": False, "job": {"title": "Downloading Caret's models", "done": 1.62e9, "total": 5.96e9}, "settings": {**FRESH, "theme": "dark"}}),
-    ("searching", "float", 500, 60, {"current": {"id": "9", "task": "open obs", "status": "working", "doing": "Searching the web for “obs”", "started": time.time() - 1, "steps": [], "message": "", "ask": None, "undo": False}}),
+    ("searching", "float", 500, 60, {"current": {"id": "9", "task": "open obs", "status": "working", "doing": "Searching the web for “obs”", "steps": [], "message": "", "ask": None, "undo": False}}),
     ("remember", "float", 500, 190, asking("open youtube in chrome", "Always use Google Chrome for websites?", [["Done", "Opened youtube.com in Chrome."], ["Change it later", "Settings, Memory"]], [["yes", "Always"]])),
     ("bar", "float", 680, 412, {}),
     ("approval", "float", 500, 190, asking("delete old-draft.txt", "Move old-draft.txt to the Recycle Bin?", [["Where", r"In C:\Users\you\Documents"], ["Why ask", "This removes the file."]], [["yes", "Allow"]])),
-    ("question", "float", 500, 330, asking("start davinci", "Did you mean DaVinci Resolve?", [["You said", "start davinci"], ["Looked up", "“davinci” with Parallel"]],
+    ("question", "float", 500, 330, asking("open davinci", "Did you mean DaVinci Resolve?", [["You said", "open davinci"], ["Looked up", "“davinci” with Parallel"]],
                                            [["a", "Search google for DaVinci Resolve"], ["b", "Search youtube for DaVinci Resolve tutorial"], ["c", "Search in my browser"]], "None of these")),
 ]
 
-if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-        web = Path(folder) / "web"
+BOTH = {"home"}  # also taken in light
+
+
+def copy_pages(folder: Path):
+    """Copies the app's pages, and returns a function that makes one of them show a given state."""
+    web = folder / "web"
+    if not web.exists():
         shutil.copytree(DOCS.parent / "src/caret/web", web)
-        page = (web / "index.html").read_text(encoding="utf-8")
+    index = (web / "index.html").read_text(encoding="utf-8")
+
+    def html(changes: dict, theme: str, then: str = "", head: str = "", body: str = "") -> str:
+        state = {**STATE, "settings": {**STATE["settings"], **changes.get("settings", {}), "theme": theme}}
+        stub = (f"{body}<script>window.pywebview = {{ api: new Proxy({{}}, {{ get: (_, name) => async () => name === 'state' ? {json.dumps(state)} : null }}) }};"
+                f"App.tick = () => {{}}; App.start().then(() => {{ App.set({json.dumps({key: value for key, value in changes.items() if key != 'settings'})}); {then} }});</script></body>")
+        return index.replace("</head>", head + "</head>").replace("</body>", stub)
+    return html
+
+
+def take(folder: Path, html: str, name: str, view: str, width: int, height: int, scale: float, target: Path) -> None:
+    source = folder / "web" / f"{name}.html"
+    source.write_text(html, encoding="utf-8")
+    subprocess.run([EDGE, "--headless=new", "--disable-gpu", "--hide-scrollbars", f"--user-data-dir={folder}/{name}", f"--window-size={width},{height}", f"--force-device-scale-factor={scale}",
+                    "--virtual-time-budget=1500", f"--screenshot={target}", f"{source.as_uri()}#{view}"], check=True, capture_output=True, timeout=120)
+    shutil.rmtree(folder / name, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as name:
+        temporary = Path(name)
+        page = copy_pages(temporary)
         for name, view, width, height, changes in SCENES:
-            stub = (f"<script>window.pywebview = {{ api: new Proxy({{}}, {{ get: (_, name) => async () => name === 'state' ? {json.dumps(STATE)} : null }}) }};"
-                    f"App.start().then(() => {{ App.set({{ settings: {{ ...App.state.settings, theme: 'dark' }} }}); App.set({json.dumps(changes)}); }});</script></body>")
-            (web / f"{name}.html").write_text(page.replace("</body>", stub), encoding="utf-8")
-            target = DOCS / "images" / f"{name}.png"
-            target.parent.mkdir(exist_ok=True)
-            subprocess.run([EDGE, "--headless=new", "--disable-gpu", "--hide-scrollbars", f"--user-data-dir={folder}/profile", f"--window-size={width},{height}", "--force-device-scale-factor=1.5",
-                            "--virtual-time-budget=3000", f"--screenshot={target}", f"{(web / f'{name}.html').as_uri()}#{view}"], check=True, capture_output=True, timeout=60)
-            print(target)
+            if "current" in changes:
+                changes["current"]["started"] = time.time()  # so the clock shows only a second or two
+            for theme in ("dark", "light") if name in BOTH else ("dark",):
+                target = DOCS / "images" / f"{name}{'-light' if theme == 'light' else ''}.png"
+                take(temporary, page(changes, theme), name, view, width, height, 1.5, target)
+                print(target)

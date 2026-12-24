@@ -1,0 +1,110 @@
+# Troubleshooting and FAQ
+
+- [Installing](#installing)
+- [Using Caret](#using-caret)
+- [Speed and models](#speed-and-models)
+- [Privacy](#privacy)
+- [Reporting a problem](#reporting-a-problem)
+
+## Installing
+
+### Windows says "Windows protected your PC"
+
+The installer isn't signed, because a signing certificate costs money. Choose **More info**, then **Run anyway**.
+
+To check your download first, open PowerShell in your Downloads folder and run:
+
+```powershell
+Get-FileHash Caret-Setup-1.0.0.exe
+```
+
+The result should match `SHA256.txt` on the [release page](https://github.com/anupampatil44/computer_use_model_playground/releases/latest). Capital letters don't matter.
+
+### The download stopped
+
+Open Caret and choose **Try again**. It carries on from where it stopped. The models are about 6 GB, and Caret needs about 1 GB more free while it downloads.
+
+### Can I use it on a PC without internet?
+
+Setup needs the internet once. After that, everything works offline except web help, looking up models, and opening websites.
+
+### How do I update or remove it?
+
+To update, run the newer installer. Your settings, history and models stay. To remove Caret, use **Settings > Apps > Installed apps** in Windows. It asks whether to delete your models, settings and history too.
+
+## Using Caret
+
+### The shortcut does nothing
+
+Another app may already use it. Open Caret from the Start menu or the tray and look at **Settings**: a warning appears if a shortcut isn't working. Click the shortcut there and press new keys, with at least two of Ctrl, Alt and Shift. If your usual keys are taken at startup, Caret tries two spare pairs by itself, so check there which one it's using.
+
+### Caret says it couldn't find an app
+
+It finds apps in the same list as **All apps** in the Start menu. Try the full name you see there. Terminals and system tools are left out on purpose.
+
+### It asked a question instead of doing the task
+
+It wasn't sure, and it does nothing when it isn't sure. These help:
+
+- Name the thing: `delete old-draft.txt`, not `delete the old one`.
+- Put text to type in quotes: `type "see you at noon" in the message field`.
+- Use the name on the button: `click Reply all`.
+- Ask for one thing at a time.
+
+### It can't see anything in my app
+
+Caret reads apps through Windows' accessibility interface, not pictures. Games, drawing canvases and some older apps offer little or nothing to read. It also can't work with apps running as administrator.
+
+### "Documents already has something called…"
+
+Caret never replaces a file. Choose another name.
+
+### Can I undo what it did?
+
+Renames, moves, copies, new folders, volume changes and dark mode have an **Undo** button on the card until you start another task. Deleted files are in the Recycle Bin. Clicks and typing inside an app can't be undone by Caret, though the app's own `Ctrl+Z` often works.
+
+### Does it work in other languages?
+
+Not properly. It understands English requests, and it recognizes risky buttons by their English names. **On a PC set to another language, don't rely on it to ask before pressing a risky button.**
+
+## Speed and models
+
+### Does it need a graphics card?
+
+No. It's slower without one: 6 to 7 seconds to choose a click, compared with about 1 second on the RTX 4060 laptop we tested. Many tasks, such as opening apps and moving files, need no model at all. The smaller models under **Models** help too, but make more mistakes.
+
+### Does it work with AMD or Intel graphics cards?
+
+It should use a separate Radeon RX, Radeon Pro or Intel Arc card, but **nobody has tested that yet**. If the card fails, Caret switches to the processor. Graphics built into a processor are skipped, because they were slower than the processor itself in our test. If you try it, please [tell us how it went](https://github.com/anupampatil44/computer_use_model_playground/issues).
+
+### How much memory does it use?
+
+With a graphics card, the two recommended models take about 4.6 GB of its memory and 2.3 GB of normal memory. Without one, they need normal memory instead. They're unloaded after 10 minutes without use. We haven't measured the smallest PC it works on.
+
+### Can I use a different model?
+
+Yes. See [Models and benchmarks](models-and-benchmarks.md#using-another-model).
+
+## Privacy
+
+### Is it completely private?
+
+Your screen, files and full requests are never sent to an AI service. One thing is sent by default: when you name something Caret doesn't know, that name goes to a search service. You can turn that off. [Everything that leaves your PC is listed here](privacy-and-safety.md#what-leaves-your-pc).
+
+### Does it record my screen?
+
+No. It takes no pictures of your screen. It reads the names of buttons, fields and lists in the window you're working in, and only while it's doing a task.
+
+### What does it remember?
+
+Your settings, your default apps, and a history of what you asked. [Here is where it's kept and how to delete it](privacy-and-safety.md#what-is-stored-and-where).
+
+## Reporting a problem
+
+[Open an issue](https://github.com/anupampatil44/computer_use_model_playground/issues) with:
+
+- what you typed, and what happened instead;
+- your Windows version, and your graphics card if it's about speed;
+- anything useful from `caret.log`. Paste `%LOCALAPPDATA%\Caret` into File Explorer to find it.
+
+**Check for private details first.** Requests, file names and the log can contain them.

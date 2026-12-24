@@ -24,7 +24,7 @@ APPS = ["Calculator", "Calendar", "Camera", "Clock", "Cursor", "File Explorer", 
         "Outlook", "Paint", "Photos", "Settings", "Snipping Tool", "Sound Recorder", "Steam", "Sticky Notes", "VLC media player", "Weather", "Zoom Workplace"]
 UNSURE = "UNSURE"  # the right answer is to say so
 
-# Written on 24 December 2026, before the prompt they test. Each has a pattern for every step, in order.
+# Written on 23 December 2026, before the prompt they test. Each has a pattern for every step, in order.
 CASES = [
     ("open word", [r"open word"]),
     ("launch spotify please", [r"open spotify"]),
