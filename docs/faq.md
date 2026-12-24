@@ -22,7 +22,7 @@ The result should match `SHA256.txt` on the [release page](https://github.com/an
 
 ### The download stopped
 
-Open Caret and choose **Try again**. It carries on from where it stopped. The models are about 6 GB, and Caret needs about 1 GB more free while it downloads.
+Open Caret and choose **Try again**. It carries on from where it stopped. The models are about 7 GB, and Caret needs about 1 GB more free while it downloads.
 
 ### Can I use it on a PC without internet?
 
@@ -79,7 +79,7 @@ The **X** only closes the window. Caret stays in the tray, next to the clock, so
 
 ### It can't see anything in my app
 
-Caret reads apps through Windows' accessibility interface, not pictures. Games, drawing canvases and some older apps offer little or nothing to read. It can draw simple pictures in Paint, but it can't see what is already there. It also can't work with apps running as administrator.
+Caret reads apps through Windows' accessibility interface, not pictures. Games, drawing canvases and some older apps offer little or nothing to read. Paint is the exception: it draws only where the picture is empty, and it looks at the picture when you ask for more detail. It also can't work with apps running as administrator.
 
 ### "Documents already has something called…"
 
@@ -105,7 +105,7 @@ It should use a separate Radeon RX, Radeon Pro or Intel Arc card, but **nobody h
 
 ### How much memory does it use?
 
-With a graphics card, the two recommended models take about 4.6 GB of its memory and 2.3 GB of normal memory. Without one, they need normal memory instead. They're unloaded after 3 minutes without use, or after about 30 seconds if you close the bar without asking for anything. To unload them at once, choose **Models > Free memory now**. We haven't measured the smallest PC it works on.
+With a graphics card, the two recommended models take about 4.6 GB of its memory and 2.3 GB of normal memory, plus about 1 GB for the part that looks at pictures. Without one, they need normal memory instead. They're unloaded after 3 minutes without use, or after about 30 seconds if you close the bar without asking for anything. To unload them at once, choose **Models > Free memory now**. We haven't measured the smallest PC it works on.
 
 ### Can I use a different model?
 
@@ -125,7 +125,7 @@ Your screen, files and full requests are never sent to an AI service. One thing 
 
 ### Does it record my screen?
 
-No. It takes no pictures of your screen. It reads the names of buttons, fields and lists in the window you're working in, and only while it's doing a task.
+Not in general. In Paint it checks which parts of your drawing are empty, and if you ask for more detail, the language model on your PC looks at the drawing. Those pictures are never saved or sent. Otherwise it reads the names of buttons, fields and lists in the window you're working in, and only while it's doing a task.
 
 ### What does it remember?
 

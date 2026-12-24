@@ -58,9 +58,12 @@ PLANNER = Source("unsloth/gemma-4-E2B-it-GGUF", "0314792d7f1f7e229411f6207513758
                  3106738272, "740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8", "apache-2.0")
 SMALLER_PLANNER = Source("unsloth/Qwen3.5-2B-GGUF", "f6d5376be1edb4d416d56da11e5397a961aca8ae", "Qwen3.5-2B-Q4_K_M.gguf",
                  1280835840, "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223", "apache-2.0")
+# Lets the recommended language model look at a picture.
+EYES = Source("unsloth/gemma-4-E2B-it-GGUF", "0314792d7f1f7e229411f620751375812bb9faf2", "mmproj-F16.gguf",
+              985654080, "140be8d7849741f88c50757d529b84373ee8e27052cc2236855b537f4a8215fa", "apache-2.0")
 DEFAULT = {"decide": RECOMMENDED, "write": PLANNER}  # the job each model does
 SMALLER = {"decide": SMALLER_DECIDER, "write": SMALLER_PLANNER}
-BUILT_IN = (*DEFAULT.values(), *SMALLER.values())
+BUILT_IN = (*DEFAULT.values(), *SMALLER.values(), EYES)
 # This build has the processor and graphics card versions in one download.
 ENGINE = (f"https://github.com/ggml-org/llama.cpp/releases/download/{BUILD}/llama-{BUILD}-bin-win-vulkan-x64.zip",
           31161472, "4e82d3af94b8f50085916fd837c54f2e1b9f5d15a3aba3fceeaec718d0e2d6ae")
@@ -258,12 +261,16 @@ def fingerprint(path: Path) -> str:
 
 
 def installed() -> bool:
-    return SERVER.is_file() and all(chosen(job).path.is_file() for job in DEFAULT)
+    return SERVER.is_file() and all(source.path.is_file() for source in _needed())
+
+
+def _needed() -> list[Source]:
+    return [*map(chosen, DEFAULT), *([EYES] if chosen("write") == PLANNER else [])]
 
 
 def install(progress: Callable[[int, int], None] = lambda done, size: None) -> None:
     """Everything the first run needs, as one download with one progress bar."""
-    parts = [source for source in map(chosen, DEFAULT) if not source.path.is_file()]
+    parts = [source for source in _needed() if not source.path.is_file()]
     total, before = sum(source.size for source in parts) + (0 if SERVER.is_file() else ENGINE[1]), 0
     if not SERVER.is_file():
         archive = _fetch(ENGINE[0], HOME / "runtime" / "engine.zip", *ENGINE[1:], lambda done, _: progress(done, total))
@@ -493,7 +500,7 @@ def load(source: Source | None = None, device: str | None = "auto", job: str = "
         return LocalModel(source.path, interface(source.path), device)
     if not read_facts(source.path).get("tokenizer.chat_template"):
         raise ModelError("That model can't follow instructions. Pick a chat model, usually with Instruct or it in its name.")
-    return LocalModel(source.path, device=device)
+    return LocalModel(source.path, device=device, eyes=EYES.path if source == PLANNER else None)
 
 
 def _read() -> dict[str, dict]:

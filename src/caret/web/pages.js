@@ -436,7 +436,7 @@ function setupWindow(app) {
       point("chip", "Runs on this PC", "The AI models work here, with no account and no key."),
       point("shield", "You stay in charge", "Caret asks before it sends, buys, deletes or installs anything."),
       point("stop", "Stop at any time", ["Press ", shortcut(state.settings.stop_keys), " from any app."]),
-      point("download", "One download", "The AI models are about 6 GB."),
+      point("download", "One download", "The AI models are about 7 GB."),
       point("search", "Looks up names it doesn't know", ["Caret looks these up online with Parallel, which sees the name, any description you add and your IP address. ",
         h("label", { class: "check" }, h("input", { type: "checkbox", checked: state.settings.web_help !== "off", "data-key": "setup-web", onchange: (event) => app.setting("web_help", event.target.checked ? "parallel" : "off") }), "Allow this")])),
     jobNotice(app),

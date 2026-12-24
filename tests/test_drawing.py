@@ -3,7 +3,7 @@ import threading
 
 import pytest
 
-from caret import agent, drawing, hands
+from caret import agent, drawing, hands, screen
 from caret.agent import Task, recipe
 from caret.runtime import ModelError
 from caret.screen import Control, Window
@@ -152,10 +152,33 @@ def test_the_pencil_is_thicker_only_while_drawing(paint, monkeypatch, fails):
 
 def test_never_over_existing_work(paint, monkeypatch):
     monkeypatch.setattr(agent.screen, "one_colour", lambda area: False)
-    assert "empty picture" in ask_for("draw a duck").message
-    monkeypatch.setattr(agent.screen, "one_colour", lambda area: True)
-    monkeypatch.setattr(agent.screen, "read_controls", lambda window: [Control("Button", "Undo")])
+    monkeypatch.setattr(agent.screen, "empty_part", lambda area: None)
     assert "don't draw over your work" in ask_for("draw a duck").message and paint == []
+
+
+@pytest.mark.parametrize("request_text", ["draw a tree", "add a tree", "in the drawing add a tree", "add a tree to the drawing", "put a tree next to it"])
+def test_adding_to_a_picture_uses_the_empty_part(paint, monkeypatch, request_text):
+    free = (450, 200, 700, 600)
+    monkeypatch.setattr(agent.screen, "one_colour", lambda area: not paint and area[0] >= free[0])
+    monkeypatch.setattr(agent.screen, "empty_part", lambda area: free)
+    result = ask_for(request_text, just_done="draw a car")
+    assert result.message == "Drew a tree." and all(450 <= x < 700 and 200 <= y < 600 for x, y in points(paint[0]))
+
+
+def test_the_biggest_empty_part_is_found(monkeypatch):
+    wide, tall = 160, 96
+    rows = [b"\0\0\0\0" * 60 + b"\xff\xff\xff\0" * 100] * tall  # something fills the left
+    monkeypatch.setattr(screen, "_pixels", lambda area: b"".join(rows))
+    assert screen.empty_part((1000, 500, 1000 + wide, 500 + tall)) == (1064, 500, 1160, 596)
+
+
+def test_known_things_stand_side_by_side_on_the_same_ground():
+    shapes = drawing.known("a car on a traffic signal")
+    assert len(shapes) == len(drawing.KNOWN["car"]) + len(drawing.KNOWN["traffic light"])
+    lines = drawing.strokes(shapes, AREA)
+    car, light = points(lines[:len(drawing.KNOWN["car"])]), points(lines[len(drawing.KNOWN["car"]):])
+    assert max(x for x, _ in car) < min(x for x, _ in light) and abs(max(y for _, y in car) - max(y for _, y in light)) <= 1
+    assert drawing.known("a snowman in a car") is None and drawing.known("a car and my boss") is None
 
 
 def test_nothing_on_the_page_is_not_called_done(paint, monkeypatch):
@@ -186,3 +209,30 @@ def test_a_new_paint_window_is_used_and_not_an_old_one(paint, monkeypatch):
     monkeypatch.setattr(agent.screen, "front_window", lambda: None)
     task = Task("x", None, None, None, None, lambda *_: "allow", None, threading.Event())
     assert task._wait_for("Paint", {5}) == new
+
+
+def test_more_detail_looks_at_the_picture_first(paint, monkeypatch):
+    monkeypatch.setattr(agent.screen, "picture", lambda area: b"png")
+    seen = []
+
+    class Eyes:
+        eyes = "file"
+
+        def write(self, messages=None, shape=None, picture=b""):
+            if messages is None:
+                return self
+            seen.append(picture)
+            return json.dumps({"there": ["a stop light", "car"], "add": ["traffic light", "tree", "sun"]})
+    task = Task("in the drawing add more detail", PAINT, Eyes(), lambda *_: None, lambda question: "no", lambda app: "allow", lambda *_: None, threading.Event())
+    assert task.run().message == "Drew a tree and a sun." and seen == [b"png"] and len(paint) == 1  # what is already there isn't added again
+    blind = type("Blind", (), {"write": lambda self: self})()
+    assert "Tell me what to add" in Task("add more details", PAINT, blind, lambda *_: None, lambda question: "no", lambda app: "allow", lambda *_: None, threading.Event()).run().message
+
+
+def test_the_picture_for_the_model_is_a_real_png(monkeypatch):
+    from io import BytesIO
+
+    from PIL import Image
+    monkeypatch.setattr(screen, "_pixels", lambda area: (b"\x01\x02\xff\0" * 600 + b"\xff\x02\x01\0" * 600) * 200)  # red, then blue
+    image = Image.open(BytesIO(screen.picture((0, 0, 1200, 200))))
+    assert image.size == (400, 67) and image.getpixel((0, 0)) == (255, 2, 1) and image.getpixel((399, 66)) == (1, 2, 255)

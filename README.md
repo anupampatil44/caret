@@ -30,7 +30,7 @@ Most AI that uses a computer sends a screenshot to a big model in the cloud, get
 
 | | The usual API way | Caret |
 | --- | --- | --- |
-| **What the AI sees** | Screenshots, sent to the cloud | The names of buttons and fields, read on your PC |
+| **What the AI sees** | Screenshots, sent to the cloud | The names of buttons and fields, read on your PC. For "add more detail" in Paint, the picture too |
 | **How it picks a click** | One big model works out where to click | A decision model picks from a list of what's really there, so it can't invent a button |
 | **What it costs** | A subscription, or a bill per use | Electricity |
 | **Without internet** | Stops | Keeps working, apart from websites and looking up unknown names |
@@ -59,7 +59,8 @@ Probably not very actively. I vibe-coded it for fun, as a proof of concept. If y
 ## What it does
 
 - Opens apps and websites, handles files, changes Windows settings, and clicks and types in other apps.
-- Reads the names of buttons and fields the way a screen reader does. It doesn't take screenshots.
+- Reads the names of buttons and fields the way a screen reader does. The one time it looks at a picture is when you ask for more detail in a Paint drawing. That picture stays in memory on your PC.
+- Follows on from what you just did. Ask for `open the first video` on a YouTube results page, or `add a tree` to a drawing, and it carries on there.
 - Asks before it deletes, sends, buys, installs or signs in, unless you turn that off.
 - Asks what you meant when it isn't sure. Pick an answer or type your own, and it offers to remember it.
 - [Looks up names it doesn't know](#when-it-doesnt-know-a-name) on the web, and the model on your PC reads the results.
@@ -75,7 +76,7 @@ You need 64-bit Windows 10 (version 1809 or newer) or Windows 11, and about 7 GB
 
 1. **[Download the installer](https://github.com/anupampatil44/caret/releases/latest)** and run it. It needs no administrator rights.
 2. If you see **Windows protected your PC**, choose **More info**, then **Run anyway**. This appears because the installer isn't signed. You can [check your download](docs/faq.md#windows-says-windows-protected-your-pc) first.
-3. **Let Caret download its AI models.** This happens once and is about 6 GB, so maybe get a coffee. If Hugging Face is having a slow day, get lunch.
+3. **Let Caret download its AI models.** This happens once and is about 7 GB, so maybe get a coffee. If Hugging Face is having a slow day, get lunch.
 4. Press **`Alt+Shift+Space`** in any app and say what you want.
 
 **`Alt+Shift+Backspace`** stops it, from any app. You can change both shortcuts in **Settings**.
@@ -89,7 +90,7 @@ You need 64-bit Windows 10 (version 1809 or newer) or Windows 11, and about 7 GB
 | **Web** | `open my email in chrome`<br>`search youtube for lofi beats` |
 | **Windows** | `turn on dark mode`<br>`make it louder`<br>`check for updates` |
 | **Inside an app** | `click Archive`<br>`type "see you at noon" in the message field` |
-| **In Paint** | `draw a duck`<br>`draw a snowman in a car` |
+| **In Paint** | `draw a duck`<br>`draw a car at a traffic signal`<br>`add more detail` |
 | **In your own words** | `the wifi keeps dropping`<br>`jot down buy milk` |
 | **Things to remember** | `remember that my email is Gmail in Chrome`<br>`forget my email` |
 
@@ -238,7 +239,7 @@ I'm marking my own homework here. These are small tests, written for this projec
 
 - It understands English only.
 - Games and some older apps give it very little to read, so it can't do much in them.
-- It has 18 simple drawings built in, such as a duck or a car. Anything else is a rough sketch, sometimes a very abstract one.
+- It has 19 simple drawings built in, such as a duck or a car, and can put them side by side. Anything else is a rough sketch, sometimes a very abstract one. "Add more detail" adds things from the same list, and its taste is questionable: it once parked a boat above a car.
 - It can't control apps running as administrator.
 - Vague requests about something on screen, such as "the old one", often end in a question.
 - It works on one task at a time.

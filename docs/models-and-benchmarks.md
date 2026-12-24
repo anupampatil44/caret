@@ -33,6 +33,8 @@ Some of these were made to be asked in another way, and may do better in their o
 
 ## Understanding requests
 
+Follow-ups such as `also add eggs` were tried separately, on 15 requests written for this. Telling the model what is in front and what was just done took it from 5 right to 12. The instructions were adjusted on those same 15, so expect less in real use.
+
 **Vague** is 36 short, casual or misspelt requests, such as `the wifi keeps dropping`. **Steps** is 34 bigger ones, such as `rename draft.docx to final.docx and put it in Pictures`. **Questions** is 18 requests Caret can't understand, using made-up search results. It counts how often one of the answers offered was the right one.
 
 "Refused" and "unsure" mean Caret noticed a problem and did nothing. "Wrong" means it would have carried on.

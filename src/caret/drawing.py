@@ -58,11 +58,14 @@ KNOWN: dict[str, list[tuple[str, str, list[int]]]] = {
     "person": [("head", "ellipse", [50, 18, 12, 12]), ("body", "line", [50, 30, 50, 62]), ("arms", "line", [26, 42, 74, 42]), ("left leg", "line", [50, 62, 32, 94]), ("right leg", "line", [50, 62, 68, 94]), ("smile", "curve", [45, 21, 50, 24, 55, 21])],
     "star": [("star", "polygon", [50, 8, 61, 37, 92, 38, 67, 58, 76, 88, 50, 70, 24, 88, 33, 58, 8, 38, 39, 37])],
     "heart": [("heart", "curve", [50, 30, 38, 14, 20, 14, 8, 30, 14, 50, 50, 90, 86, 50, 92, 30, 80, 14, 62, 14, 50, 30])],
+    "traffic light": [("pole", "polygon", [46, 58, 54, 58, 54, 98, 46, 98]), ("box", "polygon", [32, 2, 68, 2, 68, 58, 32, 58]), ("red", "ellipse", [50, 12, 7, 7]), ("amber", "ellipse", [50, 30, 7, 7]), ("green", "ellipse", [50, 48, 7, 7])],
     "circle": [("circle", "ellipse", [50, 50, 40, 40])],
     "square": [("square", "polygon", [10, 10, 90, 10, 90, 90, 10, 90])],
     "triangle": [("triangle", "polygon", [50, 12, 92, 88, 8, 88])],
 }
-_SAME = {"smiley face": "smiley", "smile": "smiley", "happy face": "smiley", "sailboat": "boat", "ship": "boat", "kitty": "cat", "kitten": "cat", "puppy": "dog", "ducky": "duck", "stick figure": "person", "stick man": "person", "love heart": "heart", "home": "house"}
+_SAME = {"smiley face": "smiley", "smile": "smiley", "happy face": "smiley", "sailboat": "boat", "ship": "boat", "kitty": "cat", "kitten": "cat", "puppy": "dog", "ducky": "duck", "stick figure": "person", "stick man": "person", "love heart": "heart", "home": "house",
+         "traffic signal": "traffic light", "traffic lights": "traffic light", "signal": "traffic light", "stoplight": "traffic light", "stop light": "traffic light"}
+_TALL = {"house": 100, "tree": 95, "traffic light": 90, "boat": 80, "snowman": 65, "person": 60, "car": 45, "dog": 38, "sun": 35, "flower": 35, "cat": 32, "duck": 28, "fish": 25}  # next to each other
 _EXAMPLES = ("cat", "fish", "flower", "house", "car", "snowman", "person", "circle")
 
 _SHAPE = {"type": "object", "additionalProperties": False, "required": ["shapes"], "properties": {"shapes": {"type": "array", "minItems": 1, "maxItems": MOST_SHAPES, "items": {
@@ -75,11 +78,59 @@ def known(subject: str) -> list[dict] | None:
     """The picture for "a cute duck". Anything more, such as "a duck in a hat", is for the model."""
     name = re.sub(r"^(?:(?:a|an|the|my|me|some|one|little|small|big|cute|simple|nice|basic) )+", "", " ".join(re.findall(r"[\w'-]+", subject.casefold())))
     shapes = KNOWN.get(_SAME.get(name, name))
-    return _shapes(shapes) if shapes else None
+    return _shapes(shapes) if shapes else _side_by_side(subject)
+
+
+def _side_by_side(subject: str) -> list[dict] | None:
+    """"a car at a traffic signal" as two known pictures on the same ground. Anything inside or on top of something is for the model."""
+    parts = re.split(r",? (?:and|with|at|by|near|beside|next to|in front of|waiting at|stopped at|on(?= (?:a|an|the) (?:traffic|stop|signal))) |, ", " ".join(subject.casefold().split()))
+    names = [re.sub(r"^(?:(?:a|an|the|my|some|one|little|small|big|cute) )+", "", part.strip(" .!")) for part in parts]
+    names = [_SAME.get(name, name) for name in names]
+    if len(names) < 2 or not all(name in KNOWN for name in names):
+        return None
+    shapes, across, highest = [], 0.0, max(_TALL.get(name, 60) for name in names)
+    for name in names:
+        points = [point for shape in _shapes(KNOWN[name]) for line in _outlines(shape["kind"], shape["numbers"]) for point in line]
+        left, right = min(x for x, _ in points), max(x for x, _ in points)
+        top, bottom = min(y for _, y in points), max(y for _, y in points)
+        size = _TALL.get(name, 60) / (bottom - top)
+        down = -top * size if name == "sun" else highest - bottom * size
+        shapes += [_moved(shape, size, across - left * size, down) for shape in _shapes(KNOWN[name])]
+        across += (right - left) * size + 12
+    return shapes
+
+
+def _moved(shape: dict, size: float, across: float, down: float) -> dict:
+    numbers = [number * size for number in shape["numbers"]]
+    points = 2 if shape["kind"] in {"ellipse", "rays", "petals"} else len(numbers)  # after these come sizes, not places
+    numbers[:points] = [number + (down if index % 2 else across) for index, number in enumerate(numbers[:points])]
+    if shape["kind"] in {"rays", "petals"}:
+        numbers[4] = shape["numbers"][4]
+    return {**shape, "numbers": numbers}
 
 
 def _shapes(parts: list[tuple[str, str, list[int]]]) -> list[dict]:
     return [{"part": part, "kind": kind, "numbers": numbers} for part, kind, numbers in parts]
+
+
+_THINGS = [name for name in KNOWN if name not in {"circle", "square", "triangle", "star", "heart", "smiley"}]
+_MORE_SHAPE = {"type": "object", "additionalProperties": False, "required": ["there", "add"], "properties": {
+    "there": {"type": "array", "maxItems": 6, "items": {"type": "string", "maxLength": 30}}, "add": {"type": "array", "minItems": 1, "maxItems": 3, "items": {"type": "string", "enum": _THINGS}}}}
+
+
+def what_to_add(model: LocalModel, picture: bytes) -> str:
+    """Looks at the picture and names one or two things that would suit it, such as "a tree and a sun"."""
+    question = ("This is a picture someone is drawing. First list what is there. Then choose one or two things to add that belong in the same scene and are not there yet. "
+                f'You can add: {", ".join(_THINGS)}. Reply as JSON: {{"there": ["name"], "add": ["name"]}}')
+    try:
+        reply = json.loads(model.write([{"role": "user", "content": question}], _MORE_SHAPE, picture=picture))
+        there = " ".join(reply["there"]).casefold()
+        new = [name for name in dict.fromkeys(reply["add"]) if name in _THINGS and name not in there and not any(also in there for also, known in _SAME.items() if known == name)]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        new = []
+    if not new:
+        raise ModelError("I couldn't think of anything that fits this picture. Tell me what to add, for example “add a tree”.")
+    return " and ".join(f"a {name}" for name in new[:2])
 
 
 def plan(model: LocalModel, subject: str) -> list[dict]:

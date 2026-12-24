@@ -96,6 +96,7 @@ class Task:
     ask_search: bool = False
     doing: Callable[[str], None] = lambda text: None  # what is happening right now
     super_user: Callable[[], bool] = lambda: False  # read each time, so turning it off works during a task
+    just_done: str = ""  # the request before this one, so "add more" makes sense
 
     def __post_init__(self):
         self.undo: list[Callable[[], None]] = []
@@ -360,23 +361,25 @@ class Task:
     # Steps -------------------------------------------------------------------
 
     def _steps(self) -> list[str]:
+        if self.window and _in_paint(self.window) and (more := _ADD.fullmatch(self.request)) and (drawing.known(more[1]) or not _SEVERAL.search(more[1])):
+            return [f"draw {more[1]}"]  # before "put a tree next to it" looks like moving a file
         try:
             if actions.plan(self.request) is not None:
                 return [self.request]
         except actions.ActionError:
             return [self.request]
-        several = re.search(r"\b(?:and|then|after|before)\b|[,;]", self.request, re.IGNORECASE)
+        several = _SEVERAL.search(self.request)
         if not several and (recipe(self.request) or ("",))[0] == "draw":
             return [self.request] if self.window and _in_paint(self.window) else ["open Paint", self.request]
         if several and (steps := self._simple_steps()):
             return steps
-        if not several and (recipe(self.request) or _CLICK.match(self.request) or (self.window and _ON_SCREEN.search(self.request))):
+        if not several and (recipe(self.request) or _CLICK.match(self.request) or (self.window and (_ON_SCREEN.search(self.request) or _ITEM.fullmatch(self.request)))):
             return [self.request]
         unknown = _OPENING.fullmatch(self.request)
         if unknown and len(unknown[1].split()) < 3:
             return [self.request]  # a name nobody here knows. The model would open something else instead.
         try:
-            steps = planner.split(self.models.write(), self.request, apps.allowed_names(), self.notes)
+            steps = self._stay(planner.split(self.models.write(), self.request, apps.allowed_names(), self.notes, self._here()))
             if stops_short(self.request, steps):
                 raise planner.Unsure("I'm not sure what to open for that, so I did nothing. Try naming the app or website.")
             if not several and sum(bool(_SETTINGS_PAGE.fullmatch(step)) for step in steps) > 2:  # it listed them all instead of choosing
@@ -389,6 +392,22 @@ class Task:
             return [self.request]  # the model made up a command, so don't trust the rest
         self.guess = not several and steps != [self.request]
         return [*(self._usual(step) for step in steps), *left_out(self.request, steps)]
+
+    def _here(self) -> str:
+        """What the language model is told about the window in front. Never about an app Caret may not touch."""
+        shown = self.window and not OFF_LIMITS.search(self.window.process) and not self._never(self.window)
+        return planner.situation(self.window.title if shown else "", self.just_done)
+
+    def _stay(self, steps: list[str]) -> list[str]:
+        """A follow-up happens in the app that is already in front. The model often opens it again, and a lone "open Paint" would look finished."""
+        opening = _OPENING.fullmatch(steps[0]) if steps else None
+        if not opening or _OPENS.search(self.request):
+            return steps
+        name = opening[1].casefold()
+        if self.window and name in f"{self.window.title} {self.window.process} {' '.join(app_names(self.window))}".casefold():
+            return steps[1:] or [self.request]
+        inside = re.fullmatch(rf"(?:in|on|using|with) (?:ms |microsoft )?{re.escape(name)},? (.+)", self.request, re.IGNORECASE)
+        return [*steps, inside[1]] if inside and len(steps) == 1 else steps
 
     def _usual(self, step: str) -> str:
         """When the model chose the app, use the one the user prefers for that job.
@@ -424,6 +443,11 @@ class Task:
 
     def _do(self, step: str) -> bool:
         """False when Caret could only get to the right place, and the user has to finish."""
+        opening = _OPENING.fullmatch(step)
+        if opening and not _OPENS.search(self.original) and _PAINT.fullmatch(opening[1]) and self._choose_window("mspaint"):
+            hands.focus(self.window)  # it may hold the picture they mean
+            self.in_app = True
+            return True
         job = self._built_in(step)
         if job is None:
             self._in_app(step)
@@ -470,7 +494,7 @@ class Task:
         else:
             raise CannotDo("There are too many items with that name. Say which folder it's in.")
         # The settings model has to pick something, so don't ask it about an app or site we don't know.
-        opening = _OPENING.fullmatch(step) and not re.search(r"\bsettings?\b", step, re.IGNORECASE)
+        opening = _ITEM.fullmatch(step) or _OPENING.fullmatch(step) and not re.search(r"\bsettings?\b", step, re.IGNORECASE)
         if job is None and not self.in_app and not recipe(step) and not opening:
             job = actions.plan_with_model(self.models.decide(), step)
         return job
@@ -478,7 +502,7 @@ class Task:
     # Working inside an app ----------------------------------------------------
 
     def _in_app(self, step: str) -> None:
-        if (found := _OPENING.fullmatch(step)) and not self.in_app:
+        if (found := _OPENING.fullmatch(step)) and not self.in_app and not (self.window and _ITEM.fullmatch(step)):
             raise Confused(f"I couldn't find an app or website called “{found[1]}”, or Caret isn't allowed to open it.", found[1], name=True)
         kind, *parts = recipe(step) or ("click",)
         if self._from_a_note(step):
@@ -486,6 +510,8 @@ class Task:
         if kind == "close" and parts[0] and not self._choose_window(parts[0]):
             kind = "click"  # "close the sidebar" is a button, not a window
         window = self._window()
+        if kind != "draw" and _in_paint(window) and (more := _ADD.fullmatch(step)):
+            kind, parts = "draw", [more[1]]
         if kind == "draw" and not _in_paint(window):
             kind = "click"  # "draw a table" in Word is a button
         self._permit(window)
@@ -565,6 +591,8 @@ class Task:
         it's finished. In between, the language model looks at the goal, what was done and the screen, and suggests what is next."""
         controls = self._read(window)
         exact = named(step, controls)
+        if exact is None:
+            exact = counted(step, controls)
         control = controls[self._first(window, step, controls) if exact is None else exact]
         if control.kind in {"Edit", "Document"}:
             raise CannotDo("I found a text field, but not what to type. Put the words in quotes.")
@@ -781,10 +809,18 @@ class Task:
         raise CannotDo("It couldn't be saved under that name, so nothing was replaced. Try another name.")
 
     def _draw(self, window: Window, subject: str) -> None:
-        """Draw in an empty Paint picture with the pencil. Paint keeps every line until the user undoes it, so never touch existing work."""
+        """Draw with Paint's pencil, only where the picture is still empty, so existing work is never touched."""
         controls = self._read(window)
-        if any(control.name == "Undo" for control in controls):  # only listed once something has been drawn
-            raise CannotDo("There's already something in this picture, and I don't draw over your work. Open a new picture in Paint, then ask again.")
+        if _MORE.fullmatch(subject):
+            self._permit(window)
+            hands.focus(window)
+            time.sleep(0.3)
+            self.doing("Looking at your picture")
+            model, area = self.models.write(), screen.canvas(window)
+            if not area or not getattr(model, "eyes", None):  # another language model may not be able to look
+                raise CannotDo("Tell me what to add, for example “add a tree”.")
+            subject = drawing.what_to_add(model, screen.picture(area))
+            self._check()
         if self.every_step:
             self._approve(f"Draw {subject}?", [("App", app_name(window))])
         shapes = drawing.known(subject)
@@ -821,13 +857,15 @@ class Task:
         if found is None:
             raise CannotDo("I couldn't find the picture in Paint. Open a new picture, then ask again.")
         left, top, right, bottom = found
-        for share in (0.94, 0.75, 0.55):
-            across, down = (right - left) // 33, (bottom - top) // 33
-            area = left + across, top + down, left + int((right - left) * share), top + int((bottom - top) * share)
+        across, down = (right - left) // 33, (bottom - top) // 33
+        areas = [(left + across, top + down, left + int((right - left) * share), top + int((bottom - top) * share)) for share in (0.94, 0.75, 0.55)]
+        if not any(screen.one_colour(area) for area in areas) and (free := screen.empty_part(found)):  # beside what is there
+            areas = [(free[0] + 12, free[1] + 12, free[2] - 12, free[3] - 12)]
+        for area in areas:
             lines = drawing.strokes(shapes, area)
             if min(area[2] - area[0], area[3] - area[1]) >= 150 and hands.uncovered(window, lines) and screen.one_colour(area):
                 return area, lines
-        raise CannotDo("I need an empty picture with enough room, and nothing in front of it. Make Paint bigger or open a new picture, then ask again.")
+        raise CannotDo("There isn't enough empty space in this picture, and I don't draw over your work. Make Paint bigger or open a new picture, then ask again.")
 
     # Helpers ------------------------------------------------------------------
 
@@ -916,10 +954,21 @@ class Task:
 
 
 _OPENING = re.compile(r"(?:open|launch|start|run|fire up|pull up|bring up)(?: up)? (?:the |my )?([\w .+-]+?)(?: app)?", re.IGNORECASE)
+_OPENS = re.compile(r"\b(?:open|launch|start|run|fire up|pull up|bring up|new)\b", re.IGNORECASE)
+_SEVERAL = re.compile(r"\b(?:and|then|after|before)\b|[,;]", re.IGNORECASE)
+_PAINT = re.compile(r"(?:ms |microsoft )?paint", re.IGNORECASE)
+# In Paint, "add a tree to the drawing" is a request to draw one.
+_ADD = re.compile(r"(?:(?:in|on|to) (?:the |this |my )?(?:paint|drawing|picture|image|canvas),? )?(?:now |also |and |please )*(?:add|put|include|draw)(?: in)? ((?:an?|some|more|another|extra|two|three|a few) .+?|more|details?)"
+                  r"(?: (?:to|in|into|on|next to|beside|near) (?:it|(?:the |this |my )?(?:\w+ )?(?:paint|drawing|picture|image|canvas|corner|background)\b.*))?\W*", re.IGNORECASE)
+_MORE = re.compile(r"(?:some |a few |a bit |a little )?(?:more|extra|additional)?(?: of)? ?(?:details?|things?|stuff|it)?", re.IGNORECASE)
 _PERSONAL = re.compile(r"(?:open|launch|start|run|fire up|pull up|bring up|show me|go to) my ([\w .+-]+?)(?: app)?[.!?]*", re.IGNORECASE)
 _SETTINGS_PAGE = re.compile(r"open .+ settings\W*", re.IGNORECASE)
 _ON_SCREEN = re.compile(r"\b(?:(?:this|that|these|those)(?! (?:week|month|year|morning|afternoon|evening|weekend|pc|computer|laptop)\b)|here|(?:go )?back|next|previous|button|tab|menu|link|scroll)\b|zoom (?:in|out)", re.IGNORECASE)
 _CLICK = re.compile(r"(?:click|tap|select|choose|press) ", re.IGNORECASE)
+_PLACES = {"first": 0, "1st": 0, "top": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2, "fourth": 3, "4th": 3, "fifth": 4, "5th": 4, "last": -1, "bottom": -1}
+# Something in a list on screen: "open the first video", "play the b99 video".
+_ITEM = re.compile(rf"(?:(?:please|now|just) )?(?:open|play|watch|start|click|tap|select|choose|show me|go to|read)(?: on)? the (?:(?P<place>{'|'.join(_PLACES)}) )?(?:[\w'’&-]+ ){{0,6}}?"
+                   r"(?:one|video|short|clip|result|link|song|track|post|article|story|item|product|listing|email|message|picture|image|photo)(?: (?:here|there|on (?:the |this )?(?:screen|page|list)))?[.!?]*", re.IGNORECASE)
 # Answers to a question about what was meant.
 _CANCEL = re.compile(r"(?:no(?:pe|thing| thanks| thank you)?|nah|cancel(?: (?:it|that|this))?|never ?mind|stop(?: it| that)?|forget (?:it|that|about it)|leave it|none(?: of (?:these|those|them))?"
                      r"|neither|close|quit|exit)[.! ]*", re.IGNORECASE)
@@ -1043,8 +1092,29 @@ def named(step: str, controls: list[Control]) -> int | None:
     """The control in "click X", when exactly one on screen is called X."""
     found = re.fullmatch(r"(?:click|press|choose|select|tap)(?: on)? (?:the )?(.+?)(?: (?:button|tab|link|menu|option))?", step.strip().rstrip("."), re.IGNORECASE)
     wanted = found[1].strip("\"“”'").casefold() if found else ""
-    matches = [index for index, control in enumerate(controls) if control.name.casefold() == wanted]
+    matches = [index for index, control in enumerate(controls) if wanted and control.name.casefold() == wanted]  # some controls have no name
     return matches[0] if len(matches) == 1 else None
+
+
+def counted(step: str, controls: list[Control]) -> int | None:
+    """The control for "the second video". Counting is exact, so no model has to guess.
+
+    On a web page the results are the links with a real title. Menus and channel names are shorter.
+    """
+    found = _ITEM.fullmatch(step)
+    if not found or not found["place"]:
+        return None
+    page = next((control.rect for control in controls if control.kind == "Document"), None)
+    if page:
+        rows = [index for index, control in enumerate(controls) if control.kind == "Hyperlink" and len(control.name) >= 25 and not re.match(r"skip to|go to|sign in", control.name, re.IGNORECASE)
+                and page[0] <= control.rect[0] and page[1] <= control.rect[1] < page[3]]
+    else:
+        rows = [index for index, control in enumerate(controls) if control.kind in {"ListItem", "DataItem"}]
+    titles: dict[str, int] = {}
+    for index in rows:
+        titles.setdefault(controls[index].name, index)  # a playing preview repeats its title
+    rows, place = list(titles.values()), _PLACES[found["place"].casefold()]
+    return rows[place] if len(rows) > max(place, 0) else None
 
 
 def recipe(step: str) -> tuple[str, ...] | None:

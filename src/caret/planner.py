@@ -33,8 +33,14 @@ Rules
 - When the person names a goal instead of an app, open the best app for it from the list below. If none fits, use a well-known website.
 - When something isn't working or is uncomfortable, open the settings for it.
 - When the request is about something on screen, such as a button, a message or an item, return it unchanged.
+- The note before a request says which window is in front and what was just done. A request that carries on from that, or is about something in that window, happens there: never open the app or site again, and replace words like "it" with what they mean.
+- Only open something when the request asks for a different app or site, or when the window in front has nothing to do with it.
 - When you can't tell what is wanted, or no command can do it, return no steps. A wrong step is worse than none."""
 _EXAMPLES = [
+    ("(In front: Letter - Word. Just done: open Word and type Dear Sam)\nnow add see you soon at the end", ["type see you soon"]),
+    ("(In front: jazz - YouTube - Chrome. Just done: search youtube for jazz)\nplay the second one", ["click the second video"]),
+    ("(In front: Untitled - Paint. Just done: open Paint and draw a house)\nput a tree next to it", ["draw a tree"]),
+    ("(In front: jazz - YouTube - Chrome. Just done: search youtube for jazz)\nopen calculator", ["open Calculator"]),
     ("rename draft.docx to final.docx and put it in Pictures", ["rename draft.docx to final.docx", "move final.docx to Pictures"]),
     ("open Paint, draw a circle and save it as sun", ["open Paint", "draw a circle", "save as sun"]),
     ("delete old.zip", ["delete old.zip"]),
@@ -53,22 +59,30 @@ class Unsure(ModelError):
     """The model couldn't tell what was wanted, or its steps failed the checks."""
 
 
-def split(model: LocalModel, request: str, apps: Sequence[str] = (), notes: Sequence[str] = ()) -> list[str]:
-    """The steps in order. Raises Unsure if there are none, or if they add or change something the user never said."""
+def split(model: LocalModel, request: str, apps: Sequence[str] = (), notes: Sequence[str] = (), here: str = "") -> list[str]:
+    """The steps in order. Raises Unsure if there are none, or if they add or change something the user never said.
+
+    `here` says what is in front and what was just done, so a follow-up makes sense. See `situation`.
+    """
     # The request comes last, so the model only has to read everything before it once.
     messages = [{"role": "system", "content": _RULES + (f"\n\nApps on this PC: {', '.join(apps)}" if apps else "")}]
     for asked, steps in _EXAMPLES:
         messages += [{"role": "user", "content": asked}, {"role": "assistant", "content": json.dumps({"steps": steps})}]
     try:
-        steps = json.loads(model.write([*messages, {"role": "user", "content": _noted(notes) + request}], _SHAPE))["steps"]
+        steps = json.loads(model.write([*messages, {"role": "user", "content": _noted(notes) + here + request}], _SHAPE))["steps"]
         steps = [" ".join(step.split()) for step in steps if step.strip()]
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise ModelError("Caret couldn't break that request into steps. Try asking for one thing at a time.") from error
     if not steps or invented(request, steps) or changed_meaning(request, steps):
         if notes:  # they may have led the model astray
-            return split(model, request, apps)
+            return split(model, request, apps, here=here)
         raise Unsure("I'm not sure what you'd like me to do, so I did nothing. Try saying it another way, or ask for one thing at a time.")
     return steps
+
+
+def situation(window: str, just_done: str) -> str:
+    parts = [f"In front: {window}." if window else "", f"Just done: {just_done}" if just_done else ""]
+    return f"({' '.join(filter(None, parts))})\n" if any(parts) else ""
 
 
 def _noted(notes: Sequence[str]) -> str:

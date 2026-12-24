@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ctypes
+import struct
+import zlib
 from ctypes import wintypes
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
@@ -144,11 +146,63 @@ def canvas(window: Window) -> tuple[int, int, int, int] | None:
 
 def one_colour(area: tuple[int, int, int, int]) -> bool:
     """True when this part of the screen is completely empty. The picture of it is compared here and thrown away."""
+    pixels = _pixels(area)
+    return bool(pixels) and pixels == pixels[:4] * (len(pixels) // 4)
+
+
+def empty_part(area: tuple[int, int, int, int], cell: int = 16) -> tuple[int, int, int, int] | None:
+    """The biggest empty rectangle in this part of the screen, for drawing beside what is already there."""
+    left, top, right, bottom = area
+    pixels, wide = _pixels(area), right - left
+    if not pixels:
+        return None
+    columns, rows = wide // cell, (bottom - top) // cell
+    starts = [(row * cell * wide + column * cell) * 4 for row in range(rows) for column in range(columns)]
+    colours = [pixels[start : start + 4] for start in starts]
+    paper = max(set(colours), key=colours.count, default=b"") * cell
+    best, heights = (0, (0, 0, 0, 0)), [0] * columns
+    for row in range(rows):
+        for column in range(columns):
+            start = starts[row * columns + column]
+            clear = all(pixels[at : at + cell * 4] == paper for at in range(start, start + cell * wide * 4, wide * 4))
+            heights[column] = heights[column] + 1 if clear else 0
+        for first in range(columns):
+            lowest = heights[first]
+            for last in range(first, columns):
+                lowest = min(lowest, heights[last])
+                if not lowest:
+                    break
+                # A square has more room for a picture than a long strip of the same size.
+                room = min(last - first + 1, lowest * 2) * min(lowest, (last - first + 1) * 2)
+                if room > best[0]:
+                    best = room, (left + first * cell, top + (row + 1 - lowest) * cell, left + (last + 1) * cell, top + (row + 1) * cell)
+    return best[1] if best[0] else None
+
+
+def picture(area: tuple[int, int, int, int], widest: int = 520) -> bytes:
+    """This part of the screen as a small PNG for the model on this PC. It's kept in memory only and never saved."""
+    pixels, wide = _pixels(area), area[2] - area[0]
+    if not pixels:
+        return b""
+    step = -(-wide // widest)
+    lines, across = [], len(range(0, wide, step))
+    for start in range(0, len(pixels), wide * 4 * step):
+        row, line = pixels[start : start + wide * 4], bytearray(across * 3)
+        line[0::3], line[1::3], line[2::3] = row[2 :: 4 * step], row[1 :: 4 * step], row[0 :: 4 * step]
+        lines.append(b"\0" + bytes(line))
+
+    def part(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", across, len(lines), 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(b"".join(lines))) + part(b"IEND", b"")
+
+
+def _pixels(area: tuple[int, int, int, int]) -> bytes:
+    """This part of the screen, 4 bytes per pixel, from the top row down."""
     left, top, right, bottom = area
     wide, tall = right - left, bottom - top
     if wide <= 0 or tall <= 0:
-        return False
-    screen, header = user32.GetDC(None), (wintypes.DWORD * 10)(40, wide, tall, 32 << 16 | 1)  # 32 bits per pixel, one layer
+        return b""
+    screen, header = user32.GetDC(None), (wintypes.DWORD * 10)(40, wide, -tall & 0xFFFFFFFF, 32 << 16 | 1)  # 32 bits per pixel, one layer
     memory, picture, pixels = gdi32.CreateCompatibleDC(screen), gdi32.CreateCompatibleBitmap(screen, wide, tall), (ctypes.c_char * (wide * tall * 4))()
     try:
         before = gdi32.SelectObject(memory, picture)
@@ -159,7 +213,7 @@ def one_colour(area: tuple[int, int, int, int]) -> bool:
         gdi32.DeleteObject(picture)
         gdi32.DeleteDC(memory)
         user32.ReleaseDC(None, screen)
-    return bool(copied and read) and pixels.raw == pixels.raw[:4] * (wide * tall)
+    return pixels.raw if copied and read else b""
 
 
 @lru_cache(maxsize=1)

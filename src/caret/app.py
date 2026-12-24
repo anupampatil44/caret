@@ -98,7 +98,9 @@ class Api:
                 self.take_keys()
             return
         front = screen.front_window()
-        if front and front.pid != os.getpid():
+        if front is None or front.pid == os.getpid():  # opened from Caret's own window, so use the one behind it
+            front = next((window for window in screen.list_windows() if window.pid != os.getpid() and not user32.IsIconic(wintypes.HWND(window.handle))), None)
+        if front:
             self._target = front
         self._current = None
         self._push(current=None)
@@ -158,9 +160,10 @@ class Api:
         current, thought = self._current, runtime.LocalModel.thinking
         try:
             task = Task(request, self._target, self._engine, self._told, self._ask, store.permission, self._remember, self._stop, self._settings["every_step"],
-                        self._settings["web_help"], self._settings["ask_search"], self._doing, lambda: store.settings()["super_user"])
+                        self._settings["web_help"], self._settings["ask_search"], self._doing, lambda: store.settings()["super_user"], self._just_done if time.time() - self._done_at < 600 else "")
             result = task.run()
             self._undo = result.undo
+            self._just_done, self._done_at = request if result.status == "done" else "", time.time()
             seconds = round(time.time() - current["started"], 1)
             current.update(status=result.status, message=result.message, seconds=seconds, ask=None, undo=bool(result.undo))
             store.add_run({"id": current["id"], "at": datetime.now().astimezone().isoformat(timespec="seconds"), "task": request, "status": result.status, "message": result.message,
@@ -534,6 +537,7 @@ class Api:
     _late = threading.Timer(0, print)  # brings the shortcuts back, see pause_keys
     _notes = {"text": "", "file": str(memory.FILE), "lines": []}
     _apps = []
+    _just_done, _done_at = "", 0.0  # what a follow-up such as "add more" is about
     _used, _front = 0.0, None  # when the user last used Caret, and the window they were in before a question
 
     def _handle(self) -> int:
@@ -553,11 +557,11 @@ class Api:
         y = top + (bottom - top) // 6 if shape == "bar" else bottom - height - int(16 * scale)
         # One pixel too tall when opening. The page answers with its real height, and that resize makes Windows show a fresh picture.
         user32.SetWindowPos(handle, wintypes.HWND(-1), x, y, width, height + opening, 0x0010)  # no activate
+        if opening:  # before asking the page for anything, because a stuck page never answers
+            threading.Thread(target=self._check_drawn, daemon=True).start()
         if focus and shape == "bar":
             _bring_forward(handle)
             self._float.evaluate_js("App.focusBar()")
-        if opening:
-            threading.Thread(target=self._check_drawn, daemon=True).start()
 
     def drawn(self) -> None:
         self._drawn.set()

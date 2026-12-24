@@ -12,7 +12,7 @@ You need 64-bit Windows 10 (version 1809 or newer) or Windows 11, and about 7 GB
 
 1. Download **`Caret-Setup-1.0.0.exe`** below and run it.
 2. If you see **Windows protected your PC**, choose **More info**, then **Run anyway**. This appears because the installer isn't signed.
-3. Let Caret download its AI models. This happens once and is about 6 GB.
+3. Let Caret download its AI models. This happens once and is about 7 GB.
 4. Press `Alt+Shift+Space` in any app. `Alt+Shift+Backspace` stops it.
 
 To check your download, run `Get-FileHash Caret-Setup-1.0.0.exe` in PowerShell and compare the result with `SHA256.txt` below.
@@ -20,7 +20,8 @@ To check your download, run `Get-FileHash Caret-Setup-1.0.0.exe` in PowerShell a
 ## What it can do
 
 - **Handle the simple things directly:** files, folders, apps, websites, sound and Windows settings.
-- **Click and type in other apps,** without taking pictures of your screen.
+- **Click and type in other apps,** by reading the names of buttons and fields.
+- **Carry on from what's open,** such as `open the first video` or `add a tree`.
 - **Do several steps from one request,** such as `open Notepad, write buy milk and save it as shopping`.
 - **Ask what you meant** when it isn't sure. Pick an answer, or type your own.
 - **Look up names it doesn't know.** Only the name goes to a web search, and the model on your PC reads the results.
@@ -43,6 +44,6 @@ A small language model turns loose words into steps. A separate decision model p
 - **One thing goes online by itself.** When you name something Caret doesn't know, it sends that name to Parallel's search service. You can turn this off during setup, or switch to Google in Settings.
 - **English only.** It recognizes risky buttons by their English names.
 - **Only NVIDIA graphics cards have been tested.** AMD and Intel cards should work, and Caret uses the processor if they don't.
-- **Drawing in Paint is an experiment.** It knows 18 pictures. Anything else is made up by the language model, and usually comes out abstract.
+- **Drawing in Paint is an experiment.** It knows 19 pictures and can put them side by side. Anything else is made up by the language model, and usually comes out abstract.
 
 [Guide](https://github.com/anupampatil44/caret/blob/v1.0.0/README.md) · [Privacy and safety](https://github.com/anupampatil44/caret/blob/v1.0.0/docs/privacy-and-safety.md) · [Results](https://github.com/anupampatil44/caret/blob/v1.0.0/docs/models-and-benchmarks.md) · [Help](https://github.com/anupampatil44/caret/blob/v1.0.0/docs/faq.md)

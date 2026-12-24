@@ -6,6 +6,7 @@ otherwise. If the card fails, the model restarts on the processor by itself.
 
 from __future__ import annotations
 
+import base64
 import ctypes
 import json
 import math
@@ -88,8 +89,9 @@ class LocalModel:
 
     thinking: ClassVar[float] = 0.0  # seconds spent on answers by every model since Caret started
 
-    def __init__(self, model: Path, interface: str = "letters", device: str | None = "auto"):
+    def __init__(self, model: Path, interface: str = "letters", device: str | None = "auto", eyes: Path | None = None):
         self.model = model
+        self.eyes = eyes  # the file that lets this model look at a picture
         self.interface = interface
         self.device = device
         self.runs_on = ""
@@ -119,9 +121,11 @@ class LocalModel:
             return self.ask(state, question[0], question[1:])[0]
         return float(self._decide(state, {"type": "noul", "instructions": question[0], "criteria": {"true": question[1], "false": question[2]}})["noul"])
 
-    def write(self, messages: list[dict], shape: dict, most: int = 500) -> str:
-        """JSON text in the given shape, from a model that can write."""
+    def write(self, messages: list[dict], shape: dict, most: int = 500, picture: bytes = b"") -> str:
+        """JSON text in the given shape, from a model that can write. It can look at a PNG `picture` if it has `eyes`."""
         safe = [{**message, "content": _plain(message["content"])} for message in messages]
+        if picture:
+            safe[-1]["content"] = [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(picture).decode()}}, {"type": "text", "text": safe[-1]["content"]}]
         reply = self._post("/v1/chat/completions", {
             "messages": safe, "max_tokens": most, "temperature": 0.0, "chat_template_kwargs": {"enable_thinking": False},
             "response_format": {"type": "json_schema", "json_schema": {"name": "reply", "strict": True, "schema": shape}}})
@@ -171,8 +175,13 @@ class LocalModel:
         where += ["--cache-ram", "0", "--ctx-checkpoints", "0"]
         # Decision heads need the whole question in one batch.
         batch = ["-b", "4096", "-ub", "4096"] if self.interface == "systemone" else []
+        # Now and then Gemma thought until it ran out of room and never answered, although each question asks it not to.
+        extra = ["--reasoning-budget", "0"] if self.interface == "letters" else []
+        if self.eyes and self.eyes.is_file():
+            # On the processor, so it takes no room on the card. With one thread, looking took 12 s instead of 1.
+            extra += ["--mmproj", str(self.eyes), "--no-mmproj-offload", "-t", str(max(1, min(8, (os.cpu_count() or 2) // 2)))]
         self._process = subprocess.Popen(
-            [str(SERVER), "-m", str(self.model), "--host", "127.0.0.1", "--port", str(port), "-c", "8192", "-np", "1", *where, *batch],
+            [str(SERVER), "-m", str(self.model), "--host", "127.0.0.1", "--port", str(port), "-c", "8192", "-np", "1", *where, *batch, *extra],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW,
             # Passed in the environment so the key does not show in the process list.
             env={**os.environ, "LLAMA_API_KEY": self._key},
