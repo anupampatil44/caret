@@ -79,9 +79,9 @@ Caret has no telemetry, no account and no server of its own. Your screen content
 | You look up or download another model | The model's name | Hugging Face |
 | You add a Hugging Face token, or use a model with terms to accept | Your token, and the model's name | Hugging Face |
 | You name something Caret doesn't know | That name, without asking first | Parallel, or Google if you chose it. Nothing if web help is off |
+| You describe that name in your own words, such as `the video editor` | The name and your description, without asking first | The same service. Nothing if web help is off |
 | You ask for a website or a search | The address or search words | That site, in your browser |
 | You click **Search in my browser** or **Show how online**, or answer with something like `google it` | The words Caret showed you | Google, in your browser |
-| You describe that name in your own words, such as `the video editor` | The name and your description, without asking first | The same service. Nothing if web help is off |
 
 Every site and service you reach also sees your IP address.
 

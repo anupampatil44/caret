@@ -157,9 +157,9 @@ There is no telemetry. Your screen contents, files and full requests are never s
 | First run | A download request | GitHub and Hugging Face |
 | You look up or download another model | The model's name, and your token if you added one and the model has terms to accept | Hugging Face |
 | **You name something Caret doesn't know** | **That name, without asking first** | **Parallel, or Google if you chose it. Nothing if web help is off** |
+| You describe that name in your own words, such as `the video editor` | The name and your description, without asking first | The same service. Nothing if web help is off |
 | You ask for a website or a search | The address or search words | That site, in your browser |
 | You click **Search in my browser** or **Show how online**, or answer with something like `google it` | The words it showed you | Google, in your browser |
-| You describe that name in your own words, such as `the video editor` | The name and your description, without asking first | The same service. Nothing if web help is off |
 
 Every site and service you reach also sees your IP address.
 
@@ -197,9 +197,9 @@ Caret should also use separate AMD Radeon and Intel Arc cards, but **only NVIDIA
 | Choosing the right button or field, 24 | 22 right |
 | Stopping when it should, 7 | 5 right |
 | Asking a useful question, 18 | 14 with made-up search results, 12 with real ones |
-| Whole tasks in real apps, 10 | 8 done, on an earlier build |
+| Whole tasks in real apps, 13 | 11 done |
 
-I'm marking my own homework here. These are small tests, written for this project and run on one laptop. The first four are flattering, because Caret was improved after seeing some of the mistakes. The whole-task test hasn't been repeated since the language model changed. [Read the full results and limits](docs/models-and-benchmarks.md).
+I'm marking my own homework here. These are small tests, written for this project and run on one laptop. The first four and the last one are flattering, because Caret was improved after seeing some of the mistakes. It still can't switch Calculator to scientific mode. [Read the full results and limits](docs/models-and-benchmarks.md).
 
 ### Known limits
 

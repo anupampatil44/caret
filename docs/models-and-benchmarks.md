@@ -73,9 +73,11 @@ The third row is the fairest guess at how it does with wordings it hasn't seen.
 | Finding a Windows setting from everyday words, 20 requests | 19 right, 1 wrong page |
 | Leaving unrelated requests alone, 12 requests | 11 right, 1 wrong page |
 | Answers typed in your own words, 26 exchanges with made-up search results | 20 right, 1 asked again, 5 wrong |
-| Whole tasks in real apps, 10 tasks | 8 done |
+| Whole tasks in real apps, 13 tasks | 11 done |
 
-The whole-task test moves real windows and types. It's from an earlier build on 23 December 2026, with Qwen3.5 2B as the language model, and **hasn't been repeated since Gemma became the default**.
+The whole-task test moves real windows and types. It covers Calculator, Notepad, files, Settings and Paint, with the recommended models. **The first run got 9 of 13.** It turned up two bugs in Caret, now fixed: it called a task done after only opening the app, and it once opened eight settings pages for one vague request. The cat and rabbit drawings failed that time because the test had left its duck open.
+
+The two it still misses are switching Calculator to standard and to scientific mode. The modes are behind a menu button, and the decision model doesn't work that out. It usually asks what you mean, but in one run it pressed the wrong button and thought it was finished.
 
 ## Speed
 

@@ -5,6 +5,8 @@
 
 import argparse
 import contextlib
+import os
+import signal
 import sys
 import tempfile
 import threading
@@ -61,6 +63,10 @@ TASKS = [
 def tidy(keep: set[int]) -> None:
     for window in screen.list_windows():
         if window.handle not in keep and window.process.casefold() in {"notepad.exe", "applicationframehost.exe", "mspaint.exe"}:
+            if window.process.casefold() == "mspaint.exe" and window.pid not in {kept.pid for kept in screen.list_windows() if kept.handle in keep}:
+                os.kill(window.pid, signal.SIGTERM)  # it stays open with an unsaved drawing in it. Each Paint window is its own program
+                time.sleep(1)
+                continue
             screen.user32.PostMessageW(window.handle, 0x0010, 0, 0)  # WM_CLOSE
             time.sleep(0.5)
             if window.exists:  # a note that failed to save asks first

@@ -379,6 +379,8 @@ class Task:
             steps = planner.split(self.models.write(), self.request, apps.allowed_names(), self.notes)
             if stops_short(self.request, steps):
                 raise planner.Unsure("I'm not sure what to open for that, so I did nothing. Try naming the app or website.")
+            if not several and sum(bool(_SETTINGS_PAGE.fullmatch(step)) for step in steps) > 2:  # it listed them all instead of choosing
+                raise planner.Unsure("I'm not sure which setting that is, so I did nothing. Try naming it.")
         except planner.Unsure as error:
             if several or not actions.plan_with_model(self.models.decide(), self.request):
                 raise Confused(str(error)) from error
@@ -386,7 +388,7 @@ class Task:
         if not several and not all(self._can_do(step) for step in steps):
             return [self.request]  # the model made up a command, so don't trust the rest
         self.guess = not several and steps != [self.request]
-        return [self._usual(step) for step in steps]
+        return [*(self._usual(step) for step in steps), *left_out(self.request, steps)]
 
     def _usual(self, step: str) -> str:
         """When the model chose the app, use the one the user prefers for that job.
@@ -414,7 +416,7 @@ class Task:
 
     def _simple_steps(self) -> list[str]:
         """Split without a model when every part is something Caret already knows how to do."""
-        parts = [part.strip() for part in re.split(r",?\s+(?:and then|and|then)\s+|,\s+", self.request, flags=re.IGNORECASE)]
+        parts = parts_of(self.request)
         try:
             return parts if all(recipe(part) or _CLICK.match(part) or isinstance(actions.plan(part, part=True), actions.Plan) for part in parts) else []
         except actions.ActionError:  # "move it to Documents" needs the model to say what "it" is
@@ -908,6 +910,7 @@ class Task:
 
 _OPENING = re.compile(r"(?:open|launch|start|run|fire up|pull up|bring up)(?: up)? (?:the |my )?([\w .+-]+?)(?: app)?", re.IGNORECASE)
 _PERSONAL = re.compile(r"(?:open|launch|start|run|fire up|pull up|bring up|show me|go to) my ([\w .+-]+?)(?: app)?[.!?]*", re.IGNORECASE)
+_SETTINGS_PAGE = re.compile(r"open .+ settings\W*", re.IGNORECASE)
 _ON_SCREEN = re.compile(r"\b(?:(?:this|that|these|those)(?! (?:week|month|year|morning|afternoon|evening|weekend|pc|computer|laptop)\b)|here|(?:go )?back|next|previous|button|tab|menu|link|scroll)\b|zoom (?:in|out)", re.IGNORECASE)
 _CLICK = re.compile(r"(?:click|tap|select|choose|press) ", re.IGNORECASE)
 # Answers to a question about what was meant.
@@ -961,6 +964,17 @@ def stops_short(request: str, steps: list[str]) -> bool:
     """True when the steps end at an empty browser or search page, although the request asked for something more."""
     left = words_in(request) - _VAGUE_WORDS - words_in(" ".join(steps))
     return bool(steps and left and _BARE.fullmatch(steps[-1].strip(" .")))
+
+
+def parts_of(request: str) -> list[str]:
+    return [part.strip() for part in re.split(r",?\s+(?:and then|and|then)\s+|,\s+", request, flags=re.IGNORECASE)]
+
+
+def left_out(request: str, steps: list[str]) -> list[str]:
+    """What the user wanted done in an app, when the model only opened it. Otherwise Caret would call half a task done."""
+    first, *others = parts_of(request)
+    missing = words_in(" ".join(others)) - _VAGUE_WORDS - words_in(" ".join(steps))
+    return others if len(steps) == 1 and missing and _OPENING.fullmatch(first) and _OPENING.fullmatch(steps[0]) else []
 
 
 def everyday_answers(request: str) -> list[str]:

@@ -174,6 +174,31 @@ def test_closing_uses_the_named_window(desk, monkeypatch):
     assert run("close Spotify", Brain())[0].status == "done" and closed == [other]
 
 
+@pytest.mark.parametrize("request_, steps, expected", [
+    ("open Paint and flip to the oval tool", ["open Paint"], ["flip to the oval tool"]),
+    ("open Paint, make it wider and put a border round it", ["open Paint"], ["make it wider", "put a border round it"]),
+    ("open Paint and flip to the oval tool", ["open Paint", "click Oval"], []),
+    ("open bed bath and beyond", ["open bed bath and beyond"], []),
+    ("open Paint and show me", ["open Paint"], []),
+    ("i have a meeting and need to write things down", ["open Notepad"], []),
+])
+def test_what_the_model_leaves_out_is_still_done(request_, steps, expected):
+    assert agent.left_out(request_, steps) == expected
+
+
+def test_opening_the_app_is_not_the_whole_task(desk, pc):
+    """The language model really did drop the second half of "open Calculator and switch to scientific mode"."""
+    task = Task("open Paint and flip to the oval tool", WINDOW, Brain(steps=["open Paint"]), lambda *_: None, lambda question: "no", lambda app: "allow", lambda *_: None, threading.Event())
+    assert task._steps() == ["open Paint", "flip to the oval tool"]
+
+
+def test_a_list_of_every_settings_page_opens_only_the_likely_one(desk, pc, monkeypatch):
+    monkeypatch.setattr(actions, "plan_with_model", lambda model, request: actions._page("Sound (volume, speakers, microphone)"))
+    everything = [f"open {page} settings" for page in ("wi-fi", "bluetooth", "display", "sound")]
+    result, asked = run("nobody can hear me on calls", Brain(steps=everything), window=None)
+    assert result.status == "done" and pc == ["ms-settings:sound"] and asked == []
+
+
 def test_made_up_commands_are_not_started(desk, pc):
     result, _ = run("make a picture", Brain(steps=["open Paint", "drag and drop the picture"]), ["no"], window=None)
     assert result.status == "failed" and pc == []
