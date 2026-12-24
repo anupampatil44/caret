@@ -15,11 +15,26 @@ What Caret asks about, what it refuses, what leaves your PC, and how to delete e
 
 Unless you turn on [super user mode](#super-user-mode), nothing happens until you choose. There is no time limit, and pressing Stop counts as no.
 
-For more control, turn on **Settings > Approvals > Ask before every step**. To block an app completely, set it to **Never** under **Permissions**. An app appears there after you choose *Always allow* for it.
+For more control, turn on **Settings > Approvals > Ask before every step**. To decide about an app before Caret uses it, or to block it, see [Permissions for each app](#permissions-for-each-app).
 
 ![An approval before deleting a file](images/approval.png)
 
 **Where this can fail.** Caret judges a button by its name, in English. A risky button with an unusual name, or in another language, may not be caught. Watch Caret when the result matters.
+
+## Permissions for each app
+
+Under **Permissions**, search for any installed app and choose:
+
+- **Allow:** Caret uses it without asking first. Risky actions still ask.
+- **Ask:** Caret asks once in each task.
+- **Never:** Caret doesn't open it, switch to it, close it or work in it, even in super user mode. That includes files, folders and websites that Windows would open in it. Caret tells you the app is set to Never and stops.
+
+**Where Never can't help:**
+
+- **Another app opens it.** If Caret clicks a link in an email, or presses Alt+Tab because you asked, a blocked app can come to the front. Caret still won't work in it.
+- **Windows doesn't say what will open.** This happens when a file type has no default app, or an installed app takes over a website's links. The app may open, but Caret won't work in it.
+- **The app has no window of its own name.** Control Panel, for example, opens inside File Explorer. Block File Explorer to stop work there.
+- **The app's name changes,** such as when Blender 5.3 becomes 5.4. Set it again after an update like that.
 
 ## Super user mode
 
