@@ -20,8 +20,10 @@ const App = {
   set(changes) {
     if (!this.state) return;
     if ("current" in changes) changes.stopping = false;
-    const before = this.state.page;
+    const before = this.state.page, downloading = this.state.job;
     Object.assign(this.state, changes);
+    // Progress comes four times a second. A full redraw would close an open list and lose a click that is half way.
+    if (downloading && changes.job && Object.keys(changes).length === 1) return document.querySelector(".job")?.replaceWith(jobNotice(this));
     if (changes.settings) this.applyTheme();
     if (this.state.page !== before) return this.go(this.state.page);
     this.render();
@@ -46,6 +48,7 @@ const App = {
     const wanted = this.state.settings.theme;
     const dark = wanted === "dark" || (wanted === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
     document.documentElement.dataset.theme = dark ? "dark" : "light";
+    if (!this.float) this.api.title_bar(dark);
   },
 
   view() {

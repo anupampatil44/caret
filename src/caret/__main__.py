@@ -18,7 +18,7 @@ def in_terminal(request: str) -> int:
     engine = models.Engine(store.settings()["gpu"])
     try:
         task = Task(request, screen.front_window(), engine, lambda title, app, _: print(f"  {app}: {title}"), ask,
-                    store.permission, store.set_permission, threading.Event(), web_help=store.settings()["web_help"], ask_search=store.settings()["ask_search"], doing=lambda text: print(f"  {text}"))
+                    store.permission, store.set_permission, threading.Event(), store.settings()["every_step"], web_help=store.settings()["web_help"], ask_search=store.settings()["ask_search"], doing=lambda text: print(f"  {text}"))
         result = task.run()
     finally:
         engine.close()

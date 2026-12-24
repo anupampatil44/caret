@@ -81,8 +81,9 @@ function activityPage(app) {
   draw();
   return [
     pageHead("Activity", "Everything Caret has done. This list is kept only on this PC.",
-      button("Export", { iconName: "export", onClick: async () => app.set({ note: await app.api.export_history() }), disabled: !state.runs.length })),
-    state.note && notice("private", "check", state.note, "Each entry carries a fingerprint of the one before, so edits show."),
+      button("Export", { iconName: "export", onClick: async () => app.set(await app.api.export_history()), disabled: !state.runs.length })),
+    state.note && (state.noteBad ? notice("error", "alert", state.note, "Check that the folder is there and has room, then try again.")
+      : notice("private", "check", state.note, "Each entry carries a fingerprint of the one before, so edits show.")),
     h("div", { class: "toolbar" }, searchBox("Search tasks and apps", state.search, (value) => { state.search = value; draw(); }),
       segmented("filter", "Status", [["all", "All"], ["done", "Done"], ["stopped", "Stopped"], ["failed", "Failed"]], state.filter, (value) => app.set({ filter: value }))),
     results,

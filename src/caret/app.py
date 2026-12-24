@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import json
 import logging
@@ -25,6 +26,7 @@ from caret.screen import kernel32, user32
 
 WEB = Path(__file__).parent / "web"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+APPROVED_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"  # where Task Manager and Windows Settings turn startup apps off
 SUGGESTIONS = ["Open Notepad and write hello", "Open Calculator and work out 45 times 12", "Turn on dark mode"]
 # Not Ctrl+Alt first: dictation apps often react to those two keys alone, and Windows can't tell us so.
 SPARE_KEYS = {"open_keys": ["alt+shift+space", "ctrl+alt+enter", "ctrl+alt+k"], "stop_keys": ["alt+shift+backspace", "ctrl+alt+backspace", "ctrl+alt+end"]}
@@ -279,13 +281,17 @@ class Api:
             if on:
                 command = f'"{sys.executable}"' if getattr(sys, "frozen", False) else f'"{Path(sys.executable).with_name("pythonw.exe")}" -m caret'
                 winreg.SetValueEx(key, "Caret", 0, winreg.REG_SZ, command + " --hidden")
+                with contextlib.suppress(OSError), winreg.OpenKey(winreg.HKEY_CURRENT_USER, APPROVED_KEY, 0, winreg.KEY_SET_VALUE) as approved:
+                    winreg.DeleteValue(approved, "Caret")
             elif _starts_with_windows():
                 winreg.DeleteValue(key, "Caret")
         self._push(startup=_starts_with_windows())
 
-    def export_history(self) -> str:
-        path = store.export(actions.personal_folders()["downloads"])
-        return f"Saved {path.name} in Downloads."
+    def export_history(self) -> dict:
+        try:
+            return {"note": f"Saved {store.export(actions.personal_folders()['downloads']).name} in Downloads.", "noteBad": False}
+        except OSError:
+            return {"note": "The file couldn't be saved in Downloads.", "noteBad": True}
 
     def delete_history(self) -> None:
         store.delete_history()
@@ -381,6 +387,11 @@ class Api:
         return progress
 
     # Windows -----------------------------------------------------------------
+
+    def title_bar(self, dark: bool) -> None:
+        """Without this it follows Windows, even when Caret's own theme is different."""
+        if self._main:
+            screen.dwmapi.DwmSetWindowAttribute(int(self._main.native.Handle.ToInt64()), 20, ctypes.byref(ctypes.c_int(dark)), 4)
 
     def resize(self, height: int) -> None:
         self._height = max(60, min(int(height), 900))
@@ -555,9 +566,15 @@ def _bring_forward(handle: int) -> None:
 def _starts_with_windows() -> bool:
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
-            return bool(winreg.QueryValueEx(key, "Caret")[0])
+            if not winreg.QueryValueEx(key, "Caret")[0]:
+                return False
     except OSError:
         return False
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, APPROVED_KEY) as key:
+            return not winreg.QueryValueEx(key, "Caret")[0][0] & 1  # an odd first byte means turned off
+    except (OSError, IndexError):
+        return True
 
 
 def check() -> int:

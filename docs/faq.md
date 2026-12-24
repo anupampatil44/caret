@@ -36,7 +36,7 @@ To update, run the newer installer. Your settings, history and models stay. To r
 
 ### The shortcut does nothing
 
-Another app may already use it. Open Caret from the Start menu or the tray and look at **Settings**: a warning appears if a shortcut isn't working. Click the shortcut there and press new keys, with at least two of Ctrl, Alt and Shift. If your usual keys are taken at startup, Caret tries two spare pairs by itself, so check there which one it's using.
+Another app may already use it. Open Caret from the Start menu or the tray and look at **Settings**: a warning appears if a shortcut isn't working. Click the keys there and press new ones. Two of Ctrl, Alt and Shift with almost any key works, and so does Ctrl+Space. If the keys can't be used, Caret says why next to the button and keeps the old ones. **Reset** brings the default back. If your usual keys are taken at startup, Caret tries two spare pairs by itself, so check there which one it's using.
 
 ### Caret says it couldn't find an app
 
