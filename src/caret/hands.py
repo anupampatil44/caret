@@ -159,8 +159,9 @@ def draw(window: Window, lines: list[list[tuple[int, int]]], check: Callable[[],
 
 
 def _move(x: int, y: int) -> None:
-    user32.SetCursorPos(x, y)
-    user32.mouse_event(0x0001, 0, 0, 0, None)  # apps that draw listen for real movement, even of nothing
+    """Real mouse movement. Paint ignores SetCursorPos, so a circle drawn with it came out as a dot."""
+    left, top, width, height = (user32.GetSystemMetrics(number) for number in (76, 77, 78, 79))  # all the screens together
+    user32.mouse_event(0xE001, math.ceil((x - left) * 65536 / width), math.ceil((y - top) * 65536 / height), 0, None)  # move, absolute, across all screens, without merging
 
 
 def _close_together(line: list[tuple[int, int]]) -> list[tuple[int, int]]:

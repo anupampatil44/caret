@@ -64,18 +64,17 @@ class Mouse:
         self.during = during
         monkeypatch.setattr(hands, "user32", self)
 
-    GetSystemMetrics = staticmethod(lambda number: 0)
-
-    def SetCursorPos(self, x, y):
-        self.at = x, y
-        self.moves += self.down
-        self.during(self.moves)
+    GetSystemMetrics = staticmethod({23: 0, 76: -1920, 77: 0, 78: 4480, 79: 1440}.get)  # a second screen on the left
 
     def GetCursorPos(self, pointer):
         pointer._obj.x, pointer._obj.y = self.at
 
-    def mouse_event(self, what, *_):
+    def mouse_event(self, what, x, y, *_):
         self.down = {2: True, 4: False}.get(what, self.down)
+        if what & 1:
+            self.at = x * 4480 // 65536 - 1920, y * 1440 // 65536
+            self.moves += self.down
+            self.during(self.moves)
 
 
 LINES = [[(0, 0), (300, 0)], [(0, 50), (300, 50)]]
@@ -147,6 +146,15 @@ def test_never_over_existing_work(paint, monkeypatch):
 def test_nothing_on_the_page_is_not_called_done(paint, monkeypatch):
     monkeypatch.setattr(agent.screen, "one_colour", lambda area: True)
     assert ask_for("draw a duck").status == "failed"
+
+
+def test_a_missing_line_is_not_called_done(paint, monkeypatch):
+    """Paint once showed only a cat's whiskers, and Caret said it drew a cat."""
+    def one_colour(area):
+        return not paint or (area[2] - area[0] < 20 and area[0] < 300)  # nothing arrived on the left
+    monkeypatch.setattr(agent.screen, "one_colour", one_colour)
+    result = ask_for("draw a cat")
+    assert result.status == "failed" and "missed part" in result.message
 
 
 def test_a_duck_needs_no_model_at_all(paint, monkeypatch):

@@ -740,6 +740,9 @@ class Task:
         time.sleep(0.3)
         if screen.one_colour(area):
             raise CannotDo("I moved the pen, but nothing appeared in Paint. Pick the pencil, then ask again.")
+        middles = [line[len(line) // 2] for line in lines]
+        if any(screen.one_colour((x - 4, y - 4, x + 5, y + 5)) for x, y in middles):
+            raise CannotDo("Paint missed part of the drawing. Open a new picture, then ask again.")
         self._told(f"Drew {subject}" + (". I made this one up, so it may look rough" if own_try else ""), app_name(window), "\n".join(f"{shape['part']}: {shape['kind']} {shape['numbers']}" for shape in shapes))
 
     def _paper(self, window: Window, shapes: list[dict]) -> tuple[drawing.Area, list[list[drawing.Point]]]:
