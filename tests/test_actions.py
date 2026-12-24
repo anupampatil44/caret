@@ -3,7 +3,7 @@ import subprocess
 
 import pytest
 
-from caret import actions, apps, store
+from caret import actions, apps, memory, store
 from caret.actions import ActionError, Plan, Question, plan
 
 
@@ -224,24 +224,19 @@ def test_the_browser_follows_windows_until_the_user_chooses(started):
         plan("open my browser", {}).run()
         plan("open youtube", {}).run()
         plan("look up how tall everest is", {}).run()
-        store.save("defaults", {"browser": "Google Chrome"})
+        memory.save("Always use Chrome for websites")
     search = "https://google.com/search?udm=50&q=how+tall+everest+is"
     assert started == [("MSEdge", ""), ("https://youtube.com", ""), (search, ""), ("Chrome", ""), ("chrome.exe", "https://youtube.com"), ("chrome.exe", search)]
 
 
 def test_an_uninstalled_choice_falls_back_and_says_so(started):
-    store.save("defaults", {"browser": "Brave"})
+    memory.save("Always use Brave for websites")
     for request in ("open youtube", "open my browser"):
-        assert "Brave isn't installed any more" in plan(request, {}).run().message
+        assert "couldn't use your note about “browser”" in plan(request, {}).run().message
     assert started == [("https://youtube.com", ""), ("MSEdge", "")]
 
 
-def test_only_installed_apps_are_offered(started):
-    offered = {choice["kind"]: (choice["windows"], choice["apps"]) for choice in apps.choices()}
-    assert offered == {"browser": ("Microsoft Edge", ["Google Chrome", "Microsoft Edge"]), "email": ("", []), "music": ("", []), "notes": ("", [])}
-
-
-def test_damaged_preferences_are_ignored(started):
-    store.save("defaults", {"browser": 5})
-    store.save("names", {"browser": ["x"]})
+def test_a_damaged_notes_file_is_ignored(started):
+    memory.FILE.write_bytes(b"\xff\xfe\x00browser = \x00\n\n" + b"x" * 9999)
+    store.save("understood", {"x" * 9999: 5})
     assert plan("open youtube", {}).run()

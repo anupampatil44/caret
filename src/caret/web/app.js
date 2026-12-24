@@ -8,12 +8,13 @@ const App = {
 
   async start() {
     this.api = window.pywebview.api;
-    this.state = { page: "home", search: "", filter: "all", step: 0, expanded: false, reads: null, stopping: false, chosen: false, job: null, jobError: "", checked: null, found: {}, keyRefused: false, note: "", ...await this.api.state() };
+    this.state = { page: "home", search: "", filter: "all", step: 0, expanded: false, reads: null, stopping: false, chosen: false, draft: null, draftFrom: "", noteError: "", job: null, jobError: "", checked: null, found: {}, keyRefused: false, note: "", ...await this.api.state() };
     this.applyTheme();
     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => this.applyTheme());
     setInterval(() => this.tick(), 1000);
     // Clicking another app closes the bar, as in the Start menu.
     if (this.float) window.addEventListener("blur", () => { if (!this.state.current) this.api.hide_bar(); });
+    else window.addEventListener("focus", () => { if (this.view() === "setup" || this.state.page === "settings") this.api.notes(); });
     this.render();
   },
 
@@ -60,7 +61,8 @@ const App = {
     this.state.fresh = false;
     const active = document.activeElement;
     const focused = active && active.dataset ? active.dataset.key : null;
-    const typed = focused && active.matches("input[type=text], input[type=search]") ? active.value : null;
+    const typed = focused && active.matches("input[type=text], input[type=search], textarea") ? active.value : null;
+    const cursor = typed !== null && [active.selectionStart, active.selectionEnd, active.scrollTop];
     const scroll = document.querySelector(".content")?.scrollTop || 0;
     document.body.className = `view-${view}`;
     document.getElementById("root").replaceChildren({ bar: commandBar, pill: runningPill, main: mainWindow, setup: setupWindow }[view](this));
@@ -68,8 +70,9 @@ const App = {
     if (content) content.scrollTop = scroll;
     const again = focused && document.querySelector(`[data-key="${CSS.escape(focused)}"]`);
     if (again) {
-      if (typed !== null) again.value = typed;
+      if (typed !== null && again.value !== typed && !again.matches("textarea")) again.value = typed;
       again.focus();
+      if (cursor) { again.setSelectionRange(cursor[0], cursor[1]); again.scrollTop = cursor[2]; }
     }
     this.resized();
   },
@@ -77,6 +80,12 @@ const App = {
   focusBar() {
     this.state.fresh = true;
     this.render();
+  },
+
+  // Tells app.py that a frame was really drawn. The first callback runs before a frame, the second after it.
+  drawn() {
+    this.resized();
+    requestAnimationFrame(() => requestAnimationFrame(() => this.api.drawn()));
   },
 
   tick() {

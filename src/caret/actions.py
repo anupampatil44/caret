@@ -23,8 +23,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import quote_plus
 
-from caret import apps
+from caret import apps, memory
 from caret.apps import resolve_app, similar
+from caret.sites import ADDRESS, BROWSER, BROWSERS, EVERYDAY, ONLINE, SITES, everyday, site, spelled
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,9 @@ class Question:
     text: str
     options: tuple[str, ...]
     name: str
+    again: str = ""  # or the whole request, with {} for the choice
+    kind: str = ""  # the everyday word this settles, such as "email", which is worth remembering
+    browser: str = ""
 
 
 class ActionError(Exception):
@@ -138,20 +142,8 @@ _PROGRAMS = {".exe", ".com", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".
              ".reg", ".lnk", ".url", ".jar", ".py", ".pyw", ".cpl", ".msc", ".pif", ".inf", ".iso", ".img", ".vhd", ".vhdx", ".chm", ".application",
              ".settingcontent-ms", ".library-ms", ".search-ms", ".appinstaller", ".gadget", ".xll"}
 
-_BROWSERS = {"chrome": "chrome.exe", "google chrome": "chrome.exe", "edge": "msedge.exe", "microsoft edge": "msedge.exe", "firefox": "firefox.exe", "mozilla firefox": "firefox.exe", "brave": "brave.exe"}
-_BROWSER = "|".join(sorted(_BROWSERS, key=len, reverse=True))
-_ADDRESS = re.compile(r"(?:https?://)?(?:[a-z0-9-]+\.)+(?:com|org|net|io|gov|edu|dev|app|co|uk|in|ai|me|tv|info)(?:/[^\s\"]*)?", re.IGNORECASE)
-# shortcut: well-known names only, add more here. Any other site works by its address.
-_SITES = {"youtube": "youtube.com", "google": "google.com", "gmail": "mail.google.com", "google maps": "google.com/maps", "google drive": "drive.google.com",
-          "google docs": "docs.google.com", "google calendar": "calendar.google.com", "github": "github.com", "reddit": "reddit.com", "linkedin": "linkedin.com",
-          "facebook": "facebook.com", "instagram": "instagram.com", "twitter": "x.com", "x": "x.com", "whatsapp web": "web.whatsapp.com", "netflix": "netflix.com",
-          "amazon": "amazon.com", "ebay": "ebay.com", "wikipedia": "wikipedia.org", "chatgpt": "chatgpt.com", "hugging face": "huggingface.co",
-          "stack overflow": "stackoverflow.com", "twitch": "twitch.tv"}
-# Opened in the browser when the app itself isn't installed.
-_ONLINE = {"word": "word.cloud.microsoft", "excel": "excel.cloud.microsoft", "powerpoint": "powerpoint.cloud.microsoft", "outlook": "outlook.live.com",
-           "teams": "teams.microsoft.com", "spotify": "open.spotify.com", "discord": "discord.com/app", "whatsapp": "web.whatsapp.com", "telegram": "web.telegram.org",
-           "slack": "app.slack.com/client", "notion": "notion.so", "canva": "canva.com", "figma": "figma.com", "vs code": "vscode.dev", "visual studio code": "vscode.dev"}
 _OPEN = r"(?:open|launch|start|run|go to|visit|show(?: me)?|pull up|bring up|fire up|take me to|switch to)(?: up)?(?: my| the| a| an)?"
+_GO = r"(?:open|launch|start|run|go to|visit|show(?: me)?|pull up|bring up|fire up|take me to|switch to|check|read|see|view|look at|use|get(?: me)?(?: to)?|play|listen to|put on|i need|i want|what['’]?s (?:on|in|new in)|(?:do i have |are there )?any new)(?: up)?(?: my| the| a| an| some)?"
 _SEARCHES = {"youtube": "youtube.com/results?search_query=", "google": "google.com/search?q=", "wikipedia": "wikipedia.org/w/index.php?search=",
              "amazon": "amazon.com/s?k=", "github": "github.com/search?q=", "reddit": "reddit.com/search/?q="}
 
@@ -163,13 +155,15 @@ def plan(request: str, folders: dict[str, Path] | None = None, part: bool = Fals
     """
     text = " ".join(request.split())
     text = re.sub(r"^(?:(?:hey|ok|caret|please|just|can you|could you|would you|i want to|i need to|i'd like to|let's),? )*", "", text, flags=re.IGNORECASE)
-    text = re.sub(r"(?:,? (?:please|for me|now|thanks))*[.!?]*$", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"(?:,? (?:please|pls|plz|for me|now|thanks))*[.!?]*$", "", text, flags=re.IGNORECASE)
     folders = personal_folders() if folders is None else folders
 
     def match(pattern: str) -> tuple[str, ...] | None:
         found = re.fullmatch(pattern, text, re.IGNORECASE)
         return tuple(part or "" for part in found.groups()) if found else None
 
+    if opening := _go(text, folders, part):
+        return opening
     if setting := _setting(text) or _quick(text):
         return setting
     if found := match(r"rename (?:the )?(?:file |folder )?(.+) (?:to|as) (.+)"):
@@ -182,7 +176,7 @@ def plan(request: str, folders: dict[str, Path] | None = None, part: bool = Fals
         return _whole(found) and _new_folder(*found, folders)
     if found := match(rf"(?:write|save|put) [\"“](.+)[\"”] (?:to|in|into|as) (?:a (?:new )?(?:file|note) (?:called |named )?)?(.+?)(?: (?:in|on) ({_PLACE}))?"):
         return _whole(found[1:]) and _new_note(*found, folders)
-    in_browser = rf"(?: (?:in|on|with|using) ({_BROWSER}))?"
+    in_browser = rf"(?: (?:in|on|with|using) ({BROWSER}))?"
     if found := match(rf"search ({'|'.join(_SEARCHES)})(?:\.\w+)? for (.+?){in_browser}"):
         return _whole(found) and _search_site(*found)
     if found := match(rf"search (?:for )?(.+?) on ({'|'.join(_SEARCHES)}){in_browser}"):
@@ -192,20 +186,89 @@ def plan(request: str, folders: dict[str, Path] | None = None, part: bool = Fals
             return _whole(found) and web_search(_bare(found[0]))
         if not _by_name(text, folders):  # "google maps" is a site, not a search
             return _whole(found) and _search_site("google", found[0], "")
+    if found := match(rf"(?:search|look up)(?: for)? (.+) (?:in|on|with|using) (?:the )?({BROWSER})"):
+        return _whole(found) and _search_site("google", *found)
+    if found := match(r"(?:get |show me |find )?directions (?:to|for) (.+)"):
+        return _whole(found) and _browse("google.com/maps/dir/?api=1&destination=" + quote_plus(_bare(found[0])), "Google Maps", "")
+    if found := match(r"(?:find|show|search for|look up)(?: me)? (.+) (?:on|in|with|using) (?:google )?maps"):
+        return _whole(found) and _browse("google.com/maps/search/" + quote_plus(_bare(found[0])), "Google Maps", "")
+    if match(r"translate (.+) (?:in)?to \w+"):
+        return _whole((text,)) and _search_site("google", text, "")
     if found := match(r"(?:watch|play|find|show)(?: me)?(?: some| a)? (?:videos?|clips?) (?:of|about|on|for) (.+)"):
         return _whole(found) and _search_site("youtube", found[0], "")
-    if found := match(rf"(?:open|launch|start) (?:up )?({_BROWSER}),? (?:and|then|and then) (?:go to|open|visit) (.+)"):
-        return _whole(found) and _website(found[1], found[0])
-    if found := match(rf"{_OPEN} (.+) (?:in|on|with|using) ({_BROWSER})"):
-        return _whole(found) and _website(*found)
     if found := match(r"(?:find|show me|where is|where's|locate) (?:the )?(?:file )?(.+)"):
         if job := _whole(found) and _show(found[0], folders):
             return job
     if found := match(rf"{_OPEN} (.+)"):
-        return _whole(found) and (_open(found[0], folders) or _suggest(found[0]))
+        if job := _whole(found) and (_open(found[0], folders) or _everyday(_bare(found[0]), "") or _suggest(found[0])):
+            return job
     if not part and (found := match(r"(?:(?:i (?:want|need)|watch|check|use|get me|give me)(?: my| the| a| an)? )?(.+)")):
-        return _by_name(_bare(found[0]), folders)
-    return None
+        if job := _by_name(_bare(found[0]), folders) or _everyday(_bare(found[0]), ""):
+            return job
+    fixed = spelled(text)
+    return plan(fixed, folders, part) if fixed != text else None
+
+
+def _go(text: str, folders: dict[str, Path], part: bool) -> Plan | Question | None:
+    """Opens something by name, perhaps in a named browser. The user's notes come first, and what the request itself names always wins."""
+    name = browser = ""
+    for pattern, order in (
+        (rf"(?:open|launch|start|go to|switch to|use|in|on|with|using) (?:up )?(?:the )?({BROWSER})(?: browser)?,?(?: and then| and| then| to)? {_GO} (.+)", (2, 1)),
+        (rf"{_GO} (.+) (?:in|on|with|using) (?:the )?({BROWSER})(?: browser)?", (1, 2)),
+        *(() if part else ((rf"(.+?)(?: in| on)? ({BROWSER})", (1, 2)), (rf"({BROWSER}) (.+)", (2, 1)))),
+        (rf"(?:open|launch|start) (?:up )?(?:the )?(?:browser|web browser),? (?:and then|and|then|to) {_GO} (.+)", (1, 0)),
+        (rf"{_GO} (.+)", (1, 0)),
+        *(() if part else ((r"(?:my )?(.+)", (1, 0)),)),
+    ):
+        if found := re.fullmatch(pattern, text, re.IGNORECASE):
+            name, browser = _bare(found[order[0]]), (found[order[1]] if order[1] else "")
+            break
+    if not name or not _whole((name,)):
+        return None
+    note = memory.about(name)
+    saved = note.means if note else None
+    if browser:
+        if saved and (address := saved.address or site(saved.title)[1]):
+            return _browse(address, saved.title, browser)
+        return _website(name, browser) or _everyday(name, browser)
+    if saved and saved.address:
+        return _browse(saved.address, saved.title, saved.browser)
+    if saved and (app := resolve_app(saved.title)):
+        return Plan(f"Open {app.name}", lambda: _start(app.target, app.name), opens=app.name)
+    kind = everyday(name)
+    job = None
+    if kind == "music" and re.match(r"(?:play|listen to|put on)\b", text, re.IGNORECASE):  # the folder called Music can't play itself
+        app = resolve_app("music player")
+        job = Plan(f"Open {app.name}", lambda: _start(app.target, app.name), opens=app.name) if app else _everyday(name, "")
+    elif note or (kind and not re.match(r"(?:open|launch|start)\b", text, re.IGNORECASE)):
+        job = _by_name(name, folders) or _everyday(name, "")
+    return _say_unused(note, job) if note and isinstance(job, Plan) else job
+
+
+def _say_unused(note: memory.Note, job: Plan) -> Plan:
+    """Tells the user why something else opened than what their note says, such as after removing the app."""
+    if not note.problem:
+        return job
+
+    def run() -> Done:
+        done = job.run()
+        return replace(done, message=f"{done.message} I couldn't use your note about “{note.name}”: {note.problem}")
+
+    return replace(job, run=run)
+
+
+def _everyday(name: str, browser: str) -> Plan | Question | None:
+    """The website for an everyday word, or a question when people use different ones."""
+    services = EVERYDAY.get(kind := everyday(name), ("", ()))[1]
+    if not services:
+        return None
+    if not browser:  # apps on this PC come first
+        services = tuple(dict.fromkeys([*[app for app in apps.allowed_names() if re.search(rf"\b{re.escape(name)}\b", app, re.IGNORECASE)][:3], *services]))
+    if len(services) == 1:
+        return _browse(site(services[0])[1], services[0], browser)
+    where = f" in {browser}" if browser else ""
+    text = {"music": "Where do you listen to music?", "photos": "Where are your photos?", "notes": "Where are your notes?", "chat": "Which chat app do you use?"}.get(kind, f"Which {kind} do you use?")
+    return Question(text, services, name, f"open {{}}{where}", kind, browser)
 
 
 def _whole(parts: tuple[str, ...]) -> bool | None:
@@ -413,20 +476,20 @@ def _by_name(name: str, folders: dict[str, Path]) -> Plan | None:
     """A main folder, address, app or site called this."""
     if folder := _known(name, folders):
         return Plan(f"Open {folder.name}", lambda: _start(str(folder), folder.name), opens=folder.name)
-    if _ADDRESS.fullmatch(name):
+    if ADDRESS.fullmatch(name):
         return _website(name)
     short = re.sub(r"^(?:the )|(?: app)$", "", name, flags=re.IGNORECASE)
     app = resolve_app(short)
     if app is None or app.name.casefold() != name.casefold():  # "google" is the site, not Google Chrome
-        if site := _website(name):
-            return site
+        if page := _website(name):
+            return page
     if app:
-        return _say_if_gone(apps.CALLED.get(short.casefold()), Plan(f"Open {app.name}", lambda: _start(app.target, app.name), opens=app.name))
+        return Plan(f"Open {app.name}", lambda: _start(app.target, app.name), opens=app.name)
     known = re.sub(r"^microsoft | (?:app|online|web)$", "", name.casefold())
-    if known not in _ONLINE:
+    if known not in ONLINE:
         return None
-    title = known.title() if known != "vs code" else "VS Code"
-    online = _browse(_ONLINE[known], title, "")
+    title, address = site(known)
+    online = _browse(address, title, "")
 
     def run() -> Done:
         online.run()
@@ -435,22 +498,10 @@ def _by_name(name: str, folders: dict[str, Path]) -> Plan | None:
     return replace(online, summary=f"Open {title} on the web", run=run)
 
 
-def _say_if_gone(kind: str | None, job: Plan) -> Plan:
-    """Tells the user when the app they chose for this is no longer installed."""
-    if not kind or not (name := apps.gone(kind)):
-        return job
-
-    def run() -> Done:
-        done = job.run()
-        return replace(done, message=f"{name} isn't installed any more, so I used another app. {done.message}")
-
-    return replace(job, run=run)
-
-
 def _suggest(what: str) -> Question | None:
     """For a misspelt name, or one that several apps share. Longer phrases are left to the language model."""
     name = _bare(what)
-    if len(name.split()) > 3 or not (near := similar(name, [site.title() for site in (*_SITES, *_ONLINE) if len(site) > 1])):
+    if len(name.split()) > 3 or not (near := similar(name, [site(known)[0] for known in (*SITES, *ONLINE) if len(known) > 1])):
         return None
     return Question(f"I don't know “{name}”. Did you mean one of these?", tuple(near), name)
 
@@ -458,12 +509,12 @@ def _suggest(what: str) -> Question | None:
 def _website(what: str, browser: str = "") -> Plan | None:
     """A site by its address or well-known name, in the browser asked for or the usual one."""
     name = _bare(what)
-    address = name if _ADDRESS.fullmatch(name) else _SITES.get(re.sub(r"^the | website$", "", name.casefold()))
-    return address and _browse(address, address, browser)
+    address = name if ADDRESS.fullmatch(name) else SITES.get(re.sub(r"^the | website$", "", name.casefold())) or (site(name)[1] if browser or name.casefold() not in ONLINE else "")
+    return _browse(address, address, browser) if address else None
 
 
 def _search_site(site: str, words: str, browser: str) -> Plan:
-    return _browse(_SEARCHES[site.casefold()] + quote_plus(_bare(words)), _SITES[site.casefold()], browser)
+    return _browse(_SEARCHES[site.casefold()] + quote_plus(_bare(words)), SITES[site.casefold()], browser)
 
 
 def web_search(words: str) -> Plan:
@@ -473,12 +524,14 @@ def web_search(words: str) -> Plan:
 
 def _browse(address: str, name: str, browser: str) -> Plan:
     address = address if "://" in address else f"https://{address}"
+    opens = name if "." in name else address.split("/")[2]
     if not browser:
-        mine = apps.saved("browser")
-        program = _BROWSERS.get(mine.name.casefold()) if mine else None
-        return _say_if_gone("browser", Plan(f"Open {name} in your browser", lambda: _start(program, name, address) if program else _start(address, name), address, opens=name))
+        note = memory.about("browser")
+        program = BROWSERS.get(note.means.title.casefold()) if note and note.means else None
+        job = Plan(f"Open {name} in your browser", lambda: _start(program, name, address) if program else _start(address, name), address, opens=opens)
+        return _say_unused(note, job) if note else job
     name_in = f"{name} in {browser.title()}"
-    return Plan(f"Open {name_in}", lambda: _start(_BROWSERS[browser.casefold()], name_in, address), address, opens=name, browser=browser)
+    return Plan(f"Open {name_in}", lambda: _start(BROWSERS[browser.casefold()], name_in, address), address, opens=opens, browser=browser)
 
 
 # Sound and screenshots -------------------------------------------------------

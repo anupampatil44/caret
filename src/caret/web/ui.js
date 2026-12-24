@@ -24,6 +24,8 @@ const ICONS = {
   export: ["M12 15V4", "M8 8l4-4 4 4", "M5 14v6h14v-6"],
   download: ["M12 4v11", "M8 11l4 4 4-4", "M5 19.5h14"],
   arrow: ["M5 12h14", "M13 6l6 6-6 6"],
+  plus: ["M12 5v14", "M5 12h14"],
+  info: ["M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17z", "M12 11v5", "M12 7.8v.2"],
 };
 
 function icon(name, size = 18) {

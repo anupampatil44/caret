@@ -12,8 +12,8 @@ from caret.runtime import HOME
 
 SETTINGS, HISTORY = HOME / "settings.json", HOME / "history.jsonl"
 DEFAULTS = {"theme": "system", "gpu": True, "every_step": False, "web_help": "parallel", "ask_search": False, "open_keys": "alt+shift+space", "stop_keys": "alt+shift+backspace", "ready": False, "permissions": {},
-            # What Caret remembers: the app for each job, what the user's own names mean, and the offers they said no to.
-            "defaults": {}, "names": {}, "declined": []}
+            # memory.py keeps the user's notes. These are the offers they said no to, and what the language model made of a note.
+            "declined": [], "understood": {}}
 
 
 def settings() -> dict:

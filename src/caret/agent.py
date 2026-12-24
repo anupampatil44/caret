@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Literal, NoReturn, Protocol
 
-from caret import actions, apps, hands, lookup, planner, screen, store
+from caret import actions, apps, hands, lookup, memory, planner, screen, sites, store
 from caret.picker import Choice, Model, choose
 from caret.screen import Control, Window
 
@@ -94,10 +94,13 @@ class Task:
         self.opening: tuple[str, set[int]] | None = None
         self.in_app = self.typed = self.guess = self.asked = self.from_web = False
         self.original = " ".join(self.request.split())
-        self.lesson: tuple[str, str] | None = None  # something worth remembering, and the app it means
+        self.lesson: tuple[str, str] | None = None  # a note worth keeping, and the question to ask first
+        self.notes = memory.for_model(self.original)
 
     def run(self) -> Result:
         try:
+            if about := memory.asked(self.original):
+                return self._note(*about)
             try:
                 steps = self._steps()
             except Confused as error:
@@ -121,7 +124,7 @@ class Task:
             return Result("stopped", "Stopped. Nothing more will happen.", self.undo)
         except Exception as error:
             # Every expected error carries a message written for the user. Anything else is a bug.
-            known = isinstance(error, (CannotDo, actions.ActionError, hands.HandsError, planner.ModelError))
+            known = isinstance(error, (CannotDo, actions.ActionError, hands.HandsError, planner.ModelError, memory.NoteError))
             return Result("failed", str(error) if known else f"Something went wrong inside Caret ({type(error).__name__}).", self.undo)
 
     # When Caret is confused ----------------------------------------------------
@@ -141,11 +144,11 @@ class Task:
             self._browser(error, words, f"I couldn't find out what “{words}” is.")
         self.from_web = bool(found)
         try:
-            question, answers = planner.clarify(self.models.write(), self.request, apps.allowed_names(), found)
+            question, answers = planner.clarify(self.models.write(), self.request, apps.allowed_names(), found, self.notes)
         except planner.ModelError:
             question, answers = "", []
         self._check()
-        answers = good_answers(self.request, answers, found)
+        answers = good_answers(self.request, [*everyday_answers(self.request), *answers], found)
         browser = [("browser", "Search in my browser")] if found else []
         # Without a name to look up, it may be about the window the user was in.
         here = [(self.request, f"It's something in {app_name(self.window)}")] if self.window and not error.words else []
@@ -204,23 +207,50 @@ class Task:
         """The user picked what "my journal" means, so it may be worth remembering."""
         mine, app = _PERSONAL.fullmatch(self.original), apps.resolve_app(name)
         if mine and app and app.name.casefold() != mine[1].casefold():
-            called = mine[1].casefold()
-            self.lesson = apps.CALLED.get(called, called), app.name
+            self._offer(sites.everyday(mine[1]) or mine[1].casefold(), app.name)
 
     def _learn(self, said: str) -> None:
         """Offers to remember what the user just showed. Nothing is saved without a yes, or when the web helped."""
         if self.lesson is None or self.from_web:
             return
-        (what, app), settings = self.lesson, store.settings()
-        if [what, app] in settings["declined"]:
+        (line, title), declined = self.lesson, store.settings()["declined"]
+        if line in declined:
             return
-        title = f"Always use {app} for websites?" if what == "browser" else f"Always open {app} for “{what}”?"
-        answer = self.ask(Ask(title, [("Done", said), ("Change it later", "Settings, Memory")], [("yes", "Always")]))
+        answer = self.ask(Ask(title, [("Done", said), ("Saves this note", line), ("Change it later", "Settings, Memory")], [("yes", "Always")]))
         if answer == "yes":
-            section = "defaults" if what in apps.KINDS else "names"
-            store.save(section, {**settings[section], what: app})
+            memory.add(line)
         elif not self.stop.is_set():  # Stop isn't an answer
-            store.save("declined", [*settings["declined"], [what, app]])
+            store.save("declined", [*declined, line])
+
+    def _offer(self, what: str, title: str, browser: str = "") -> None:
+        where = f"{title} in {browser.title()}" if browser else title
+        self.lesson = memory.sentence(what, title, browser), f"Always use {title} for websites?" if what == "browser" else f"Always open {where} for “{what}”?"
+
+    def _note(self, what: str, text: str) -> Result:
+        """Carries out "remember that…" and "forget…". Only the user's own request gets here, never a step from a model."""
+        if what == "remember":
+            earlier = {note.text for note in memory.notes() if note.replaced}
+            undo = memory.add(text)
+            if text in memory.unclear():
+                try:
+                    memory.learn(self.models.write(), text)
+                except planner.ModelError:
+                    pass  # it stays a hint
+            note = next(note for note in memory.notes() if note.text == text)
+            now = next((other.text for other in memory.notes() if other.replaced and other.text not in earlier), "")
+            said = f"Saved “{text}” " + (f"Understood as: {note.means}." if note.means else note.problem or "Used as a hint, because it doesn't say what to open.")
+            said += f" It replaces “{now}”" if now else ""
+        else:
+            everything = text.casefold() in {"everything", "all of it", "all my notes"}
+            gone = memory.lines() if everything else memory.matching(text)
+            if not gone:
+                raise CannotDo(f"There's no note about “{text}”. You can see them all in Settings, under Memory.")
+            if everything or self.every_step:
+                self._approve(f"Forget {len(gone)} {'note' if len(gone) == 1 else 'notes'}?", [("Notes", " ".join(gone)[:300])], "This changes what Caret remembers.")
+            undo = memory.remove(gone)
+            said = f"Forgot {' '.join(f'“{line}”' for line in gone[:3])}" + (f" and {len(gone) - 3} more." if len(gone) > 3 else "")
+        self._told(said, "Memory", "")
+        return Result("done", self.said[-1], [undo])
 
     # Steps -------------------------------------------------------------------
 
@@ -239,7 +269,9 @@ class Task:
         if unknown and len(unknown[1].split()) < 3:
             return [self.request]  # a name nobody here knows. The model would open something else instead.
         try:
-            steps = planner.split(self.models.write(), self.request, apps.allowed_names())
+            steps = planner.split(self.models.write(), self.request, apps.allowed_names(), self.notes)
+            if stops_short(self.request, steps):
+                raise planner.Unsure("I'm not sure what to open for that, so I did nothing. Try naming the app or website.")
         except planner.Unsure as error:
             if several or not actions.plan_with_model(self.models.decide(), self.request):
                 raise Confused(str(error)) from error
@@ -256,10 +288,15 @@ class Task:
         """
         opening = _OPENING.fullmatch(step)
         app = apps.resolve_app(opening[1]) if opening else None
+        if app is None and opening and (title := sites.site(opening[1])[0]) and not set(re.findall(r"\w{4,}", title.casefold())) & set(re.findall(r"\w+", self.request.casefold())):
+            kind = next((kind for kind, (_, services) in sites.EVERYDAY.items() if title in services), "")
+            return f"open my {kind}" if kind and memory.shortcut(kind) else step
         if app is None or set(re.findall(r"\w{4,}", app.name.casefold())) & set(re.findall(r"\w+", self.request.casefold())):
             return step
-        kind = next((kind for kind, (_, _, fits) in apps.KINDS.items() if fits.fullmatch(app.name)), None)
-        mine = apps.usual(kind) if kind else None
+        kind = next((kind for kind, (_, fits) in apps.KINDS.items() if fits.fullmatch(app.name)), None)
+        if kind and memory.shortcut(kind):
+            return f"open my {kind}"
+        mine = apps.windows_default(kind) if kind else None
         return f"open {mine.name}" if mine else step
 
     def _can_do(self, step: str) -> bool:
@@ -282,7 +319,8 @@ class Task:
         if job is None:
             self._in_app(step)
             return True
-        if self.guess and not job.opens and not job.approve:  # opening the wrong thing is harmless, changing it isn't
+        # Opening the wrong thing is harmless, changing it isn't. A note may have given the model ideas, too.
+        if (self.guess or self._from_a_note(step)) and not job.opens and not job.approve:
             job = replace(job, approve=GUESS)
         if job.approve or self.every_step:
             self._approve(f"{job.summary}?", [("Where", job.detail)] if job.detail else [], job.approve)
@@ -295,9 +333,10 @@ class Task:
             self.undo.insert(0, done.undo)
         self._told(done.message, job.opens or "Files", job.detail)
         if job.browser and re.search(rf"\b{job.browser}\b", self.original, re.IGNORECASE):  # the user's own word, not the model's
-            app, usual = apps.resolve_app(job.browser), apps.usual("browser")
-            if app and app != usual:
-                self.lesson = "browser", app.name
+            app, usual = apps.resolve_app(job.browser), memory.shortcut("browser") or apps.windows_default("browser")
+            noted = {apps.resolve_app(note.means.browser) for note in memory.notes() if note.means and note.means.browser}
+            if app and self.lesson is None and app not in noted and app.name != (usual.title if isinstance(usual, memory.Shortcut) else usual and usual.name):
+                self._offer("browser", app.name)
         return job.finishes
 
     def _built_in(self, step: str) -> actions.Plan | None:
@@ -314,7 +353,13 @@ class Task:
             self._check()
             if choice not in job.options:
                 raise Stopped
-            self._explained(choice)
+            if job.kind:
+                self._offer(job.kind, choice, job.browser)
+            else:
+                self._explained(choice)
+            if job.again:
+                step = job.again.replace("{}", choice)
+                continue
             step = re.sub(re.escape(job.name), lambda _: f'"{choice}"', step, count=1, flags=re.IGNORECASE)
         else:
             raise CannotDo("There are too many items with that name. Say which folder it's in.")
@@ -330,6 +375,8 @@ class Task:
         if (found := _OPENING.fullmatch(step)) and not self.in_app:
             raise Confused(f"I couldn't find an app or website called “{found[1]}”, or Caret isn't allowed to open it.", found[1], name=True)
         kind, *parts = recipe(step) or ("click",)
+        if self._from_a_note(step):
+            self._approve(f"{step[0].upper()}{step[1:]}?", [("Task", self.original)], GUESS)
         if kind == "close" and parts[0] and not self._choose_window(parts[0]):
             kind = "click"  # "close the sidebar" is a button, not a window
         window = self._window()
@@ -573,6 +620,10 @@ class Task:
         if answer != "yes":
             raise Stopped
 
+    def _from_a_note(self, step: str) -> bool:
+        """True when a step may come from the user's notes, because this request never mentions it."""
+        return bool(self.notes) and not words_in(step) <= words_in(self.request) | _USUAL_WORDS
+
     def _from_user(self, text: str) -> None:
         """The language model may only pass on words the user gave it."""
         if text.casefold() not in " ".join(self.request.split()).casefold():
@@ -593,6 +644,29 @@ _ON_SCREEN = re.compile(r"\b(?:(?:this|that|these|those)(?! (?:week|month|year|m
 _CLICK = re.compile(r"(?:click|tap|select|choose|press) ", re.IGNORECASE)
 
 
+_USUAL_WORDS = set("open launch start go to visit search for google youtube type write enter work out click press the a an my in on it as this save and settings".split())
+_VAGUE_WORDS = set("open launch start run go to the a an my up and then please i want need can you could me for some in on with using use get do have is are new window tab page look at see show "
+                   "browse browser internet web online surf website websites site sites search engine something anything things stuff google chrome microsoft edge mozilla firefox brave bing duckduckgo com www".split())
+_BARE = re.compile(rf"open (?:my |the |a )?(?:{sites.BROWSER}|(?:web )?browser|google|bing|duckduckgo|(?:www\.)?(?:google|bing)\.com)(?: in (?:{sites.BROWSER}))?", re.IGNORECASE)
+
+
+def words_in(text: str) -> set[str]:
+    return set(re.findall(r"[\w'’]+", text.casefold()))
+
+
+def stops_short(request: str, steps: list[str]) -> bool:
+    """True when the steps end at an empty browser or search page, although the request asked for something more."""
+    left = words_in(request) - _VAGUE_WORDS - words_in(" ".join(steps))
+    return bool(steps and left and _BARE.fullmatch(steps[-1].strip(" .")))
+
+
+def everyday_answers(request: str) -> list[str]:
+    """What the user most likely means when the request mentions something everyday, such as "any new emails?"."""
+    browser = re.search(rf"\b(?:{sites.BROWSER})\b", request, re.IGNORECASE)
+    kinds = dict.fromkeys(kind for word in re.findall(r"[\w-]+", request) if (kind := sites.everyday(word)) and sites.EVERYDAY[kind][1])
+    return [f"open my {kind}" + (f" in {browser[0]}" if browser else "") for kind in kinds][:2]
+
+
 def good_question(question: str, words: str) -> str:
     """A question about the name that was looked up, even if the web made the model ask about something else."""
     if words and words.casefold() not in question.casefold():
@@ -608,6 +682,9 @@ def good_answers(request: str, answers: list[str], found: list[str]) -> list[str
         # Never an address, file or path that the user didn't write themselves.
         if answer in good or re.search(r"[\[\]<>{}]", answer) or planner.added_action(request, answer) or any(word.casefold() not in request.casefold() for word in re.findall(r"\S*[\\/@:]\S*|\S+\.\w+", answer)):
             continue
+        # A search for an everyday word, or an empty browser, helps nobody.
+        if stops_short(request, [answer]) or (search := re.fullmatch(r"search \w+ for (.+)", answer, re.IGNORECASE)) and all(word in _VAGUE_WORDS or sites.everyday(word) for word in words_in(search[1])):
+            continue
         if found and not topic & set(re.findall(r"\w{3,}", answer.casefold())):
             continue  # filler that has nothing to do with the name
         try:
@@ -617,7 +694,7 @@ def good_answers(request: str, answers: list[str], found: list[str]) -> list[str
                 job = actions.plan(answer)
         except actions.ActionError:
             continue
-        if isinstance(job, actions.Plan) and (job.opens or not found):
+        if isinstance(job, actions.Plan) and (job.opens or not found) or isinstance(job, actions.Question) and job.kind and not found:
             good.append(answer)
     return good[:3]
 

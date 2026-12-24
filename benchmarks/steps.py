@@ -14,6 +14,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from vague import APPS, use_notes  # noqa: E402
+
+from caret import apps, memory  # noqa: E402
 from caret.models import FOLDER, PLANNER  # noqa: E402
 from caret.planner import split  # noqa: E402
 from caret.runtime import LocalModel, ModelError  # noqa: E402
@@ -67,8 +70,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("models", nargs="*", default=[PLANNER.file], help="files in Caret's models folder")
     parser.add_argument("--processor", action="store_true", help="don't use the graphics card")
+    parser.add_argument("--notes", action="store_true", help="as if the user had saved ten notes")
     parser.add_argument("--show", action="store_true", help="print the steps that were refused or wrong")
     options = parser.parse_args()
+    use_notes(options.notes)
+    apps.load_apps = lambda: tuple(apps.App(name, name) for name in APPS)
     for name in options.models:
         good, refused, times = 0, 0, []
         try:
@@ -77,7 +83,7 @@ if __name__ == "__main__":
                 for request, *answers in CASES:
                     started = time.perf_counter()
                     try:
-                        steps, sure = split(model, request), True
+                        steps, sure = split(model, request, notes=memory.for_model(request)), True
                     except ModelError as error:
                         steps, sure = [str(error)], False
                     times.append(time.perf_counter() - started)
