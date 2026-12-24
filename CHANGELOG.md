@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.1 (December 2026)
 
 - **Looks on your PC before the web.** `open my resume` now finds `Anupam_s_Resume.pdf`. Caret checks the open folder, your own folders, the window and a screenshot, and searches online only when none of them fit.
 - **Listens to your answer.** `in downloads` or `the pdf one` is now used to find the file. It used to go back to the web, or open something else.
