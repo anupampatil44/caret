@@ -4,6 +4,35 @@ This page follows one request from the moment you press Enter until it's done, a
 
 The main idea: **the AI models only suggest, and ordinary code decides.** That code chooses what is allowed, asks you when it should, does the work, and checks the result.
 
+## The parts
+
+```mermaid
+flowchart TB
+  You(["You"]) --> App["<b>app.py</b> and web/<br/>the bar, windows, shortcuts and tray"]
+  App --> Agent["<b>agent.py</b><br/>runs the task: steps, permissions, approvals, questions"]
+
+  subgraph Think["Suggests, and never acts"]
+    Planner["<b>planner.py</b><br/>loose words to steps, then checks them"]
+    Picker["<b>picker.py</b><br/>which button or field to use"]
+    Runtime["<b>runtime.py</b><br/>starts llama.cpp and talks to it"]
+    Planner -->|language model| Runtime
+    Picker -->|decision model| Runtime
+  end
+
+  subgraph Do["Acts, and has no AI"]
+    Actions["<b>actions.py</b><br/>files, apps, websites, settings"]
+    Screen["<b>screen.py</b><br/>reads windows"]
+    Hands["<b>hands.py</b><br/>clicks and types"]
+  end
+
+  Agent --> Think
+  Agent --> Do
+  Agent --> Store["<b>store.py</b> and <b>memory.py</b><br/>settings, permissions, history and notes"]
+  Agent -.->|"a name it doesn't know"| Lookup["<b>lookup.py</b><br/>web help, if it's on"]
+```
+
+Everything here runs on your PC. `agent.py` is the orchestrator, and it's ordinary Python: a model never calls a tool, starts a step or talks to the other model. It gets a question, gives an answer, and `agent.py` decides what to do with it.
+
 ## One request, start to finish
 
 The request is `open Notepad, write buy milk and save it as shopping`.
@@ -37,6 +66,24 @@ There are two, and they do different jobs.
 | **Code** | `planner.py` | `picker.py` |
 
 Both run on your PC with [llama.cpp](https://github.com/ggml-org/llama.cpp), in a separate process that only Caret can talk to. *(`runtime.py`, `models.py`)*
+
+### Why not one model for both?
+
+A language model answers by writing, so it can write about a button that doesn't exist. The decision model answers with one letter. For each question, Caret sends the task, the window and a lettered list, and reads the probability of every letter:
+
+```text
+Question: Which control should be used next to carry out the task?
+Options:
+A. Button "Reply"
+B. Button "Archive"
+C. Edit "Search mail"
+D. none of these controls helps
+E. stop and ask the user
+```
+
+The likeliest letter wins. If that's one of the last two, Caret doesn't click. A window with more than 20 controls is split into groups, and the best of each group meet in a final.
+
+The language model gets a different kind of limit: llama.cpp makes it answer in a fixed JSON shape, so Caret always receives a list of steps and not a chatty paragraph. The shape says nothing about whether the steps are right, which is why they're checked next.
 
 ### Checking the steps
 

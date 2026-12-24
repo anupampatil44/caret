@@ -2,7 +2,7 @@
 
 ## 1.0.0 (December 2026)
 
-The first release.
+The first release. Vibe-coded, on Windows, out of boredom.
 
 ### What it does
 

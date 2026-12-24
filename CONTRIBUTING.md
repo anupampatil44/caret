@@ -1,6 +1,8 @@
 # Contributing
 
-Bug reports, small fixes and test results from other PCs are all welcome. **Results from AMD and Intel graphics cards would help most**, because nobody has tested them yet.
+This project started because I was bored, so if you're bored too, welcome. Bug reports, small fixes and test results from other PCs all help. **Results from AMD and Intel graphics cards would help most**, because nobody has tested them yet.
+
+AI-written code is fine here. It would be awkward if it weren't. Just read it, run it and test it before you send it.
 
 For anything big, please open an issue first so we can agree on the idea.
 

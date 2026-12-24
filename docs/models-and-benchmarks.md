@@ -7,7 +7,7 @@ Which models Caret uses, what they were compared with, how well they did, and ho
 ## How to read these numbers
 
 - Everything was measured on **one laptop** with an NVIDIA RTX 4060 (8 GB) on 23 December 2026, using the scripts in [`benchmarks`](../benchmarks).
-- The tests are **small, and we wrote them ourselves**. They show what to expect from Caret. They don't rank these models in general.
+- The tests are **small, and were written for this project**. They show what to expect from Caret. They don't rank these models in general.
 - **A difference of one or two cases means nothing.** The same Gemma model got 28 of 34 on the graphics card and 26 on the processor.
 - **The language scores are flattering.** The instructions were improved after seeing mistakes on these same requests, mostly while using Gemma and Qwen. Expect new requests to do somewhat worse.
 - AMD and Intel graphics cards haven't been tested.
