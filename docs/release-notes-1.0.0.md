@@ -2,7 +2,9 @@
 
 I vibe-coded this for fun, as a proof of concept, after seeing OpenAI's Skydive and not wanting to pay for it. I don't know how actively I'll work on it, so feel free to fork it and run with the idea.
 
-![A walkthrough of Caret, made from its real screens with sample data](https://raw.githubusercontent.com/anupampatil44/computer_use_model_playground/v1.0.0/docs/images/demo-dark.gif)
+![Asked to open Paint and draw a duck, Caret opens Paint and draws one](https://raw.githubusercontent.com/anupampatil44/computer_use_model_playground/v1.0.0/docs/images/duck.gif)
+
+<sub>A real run, sped up. The pointer was added afterwards.</sub>
 
 ## Install
 

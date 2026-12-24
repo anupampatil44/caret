@@ -17,12 +17,9 @@ Runs on small AI models on your own machine. No account, API key or subscription
 
 [Why?](#why-does-this-exist) · [Quick start](#quick-start) · [What to say](#things-to-say) · [How it works](#how-it-works) · [Privacy](#what-leaves-your-pc) · [Results](#how-well-it-works) · [FAQ](docs/faq.md)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/demo-dark.gif">
-  <img src="docs/images/demo-light.gif" width="830" alt="Three short examples. Asked to open davinci, Caret searches the web for the name, then asks “Did you mean DaVinci Resolve?” with answers to choose from and a box to type in. Asked to open Notepad, write buy milk and save it as shopping, it ticks off each step. Asked to delete old-draft.txt, it waits until Allow is chosen.">
-</picture>
+<img src="docs/images/duck.gif" width="830" alt="Someone types “open paint and draw a duck :)” into Caret's bar. Paint opens, and the pointer draws a duck on some water, line by line. A small card then says “Opened Paint. Drew a duck.”">
 
-<sub>A walkthrough made from Caret's real screens with sample data, not a recording of a live run. Timing is approximate, and Notepad was already allowed.</sub>
+<sub>A real run, sped up. It took 12 seconds, and Paint was already allowed. The pointer was added afterwards because the recording left it out.<br>No AI was used for this one. A duck is one of 18 pictures Caret knows by heart.</sub>
 
 </div>
 
@@ -43,7 +40,8 @@ Probably not very actively. I vibe-coded it for fun, as a proof of concept, and 
 - Opens apps and websites, handles files, changes Windows settings, and clicks and types in other apps.
 - Reads the names of buttons and fields the way a screen reader does. It doesn't take screenshots.
 - Asks before it deletes, sends, buys, installs or signs in, unless you turn that off.
-- Asks what you meant when it isn't sure.
+- Asks what you meant when it isn't sure. Pick an answer or type your own, and it offers to remember it.
+- Keeps its memory as plain text. Write how you like things opened, one note per line. Notes can't skip an approval.
 - Skips the AI when it can. Renaming a file doesn't need a neural network.
 
 > [!NOTE]
@@ -60,20 +58,6 @@ You need 64-bit Windows 10 (version 1809 or newer) or Windows 11, and about 7 GB
 
 **`Alt+Shift+Backspace`** stops it, from any app. You can change both shortcuts in **Settings**.
 
-<details>
-<summary><b>See what setup looks like</b></summary>
-<br>
-
-First, see what Caret does, and choose whether it may look up names online:
-
-<img src="docs/images/welcome.png" alt="The first setup screen, which explains the download and has a box to allow looking up names online">
-
-Then tell it how you like things opened while the models download, or skip this:
-
-<img src="docs/images/notes.png" alt="The second setup screen, with a box for notes, three examples to click, and a download bar">
-
-</details>
-
 ## Things to say
 
 | | Examples |
@@ -85,62 +69,6 @@ Then tell it how you like things opened while the models download, or skip this:
 | **Inside an app** | `click Archive`<br>`type "see you at noon" in the message field` |
 | **In your own words** | `the wifi keeps dropping`<br>`jot down buy milk` |
 | **Things to remember** | `remember that my email is Gmail in Chrome`<br>`forget my email` |
-
-## What it looks like
-
-<table>
-<tr>
-<td width="50%" valign="top">
-
-**It asks what you meant**
-
-Name something Caret doesn't know, and it looks the name up, then lets you choose.
-
-<img src="docs/images/question.png" alt="A card asking “Did you mean DaVinci Resolve?” with answers to choose from and a box to type in">
-
-</td>
-<td width="50%" valign="top">
-
-**It waits for your approval**
-
-You see exactly what will happen, and where. Deleted files go to the Recycle Bin.
-
-<img src="docs/images/approval.png" alt="A card asking whether to move old-draft.txt to the Recycle Bin, with No and Allow buttons">
-
-</td>
-</tr>
-<tr>
-<td valign="top">
-
-**It learns, but only with a yes**
-
-Answer once, and it offers to remember. You see the exact note before it's saved.
-
-<img src="docs/images/remember.png" alt="A card asking “Always open Gmail in Chrome for “email”?” with the note it would save, and No and Always buttons">
-
-</td>
-<td valign="top">
-
-**It opens over any app**
-
-Press the shortcut, type, and press Enter. Your recent requests are there to use again.
-
-<img src="docs/images/bar.png" alt="Caret's command bar, with recent requests and suggestions under the text field">
-
-</td>
-</tr>
-</table>
-
-**Its memory is plain text.** Write how you like things opened, one note per line, and Caret shows what it understood. Notes only help choose what to open. They can't skip an approval.
-
-<img src="docs/images/memory.png" alt="The Memory section in Settings, with four notes in a text box and what Caret understood from each one below it">
-
-**Everything it did is in one place,** and stays on your PC.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/home.png">
-  <img src="docs/images/home-light.png" alt="Caret's Home page, listing recent tasks with their time and result">
-</picture>
 
 ## How it works
 
