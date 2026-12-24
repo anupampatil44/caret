@@ -72,7 +72,7 @@ if __name__ == "__main__":
             if prepare:
                 prepare()
             said, started = [], time.perf_counter()
-            result = Task(request, None, engine, lambda message, app, _: said.append(message), lambda question: question.answers[0][0],
+            result = Task(request, None, engine, lambda message, app, _: said.append(message), lambda question: "no" if question.answers[0][0] == "search" else question.answers[0][0],
                           lambda app: "allow", lambda *_: None, threading.Event()).run()
             took = time.perf_counter() - started
             time.sleep(1)

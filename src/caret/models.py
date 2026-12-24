@@ -12,18 +12,19 @@ import os
 import re
 import shutil
 import struct
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from caret.picker import CLEAR, NEXT, PRESENT
 from caret.planner import split
-from caret.runtime import BUILD, HOME, SERVER, LocalModel, ModelError
+from caret.runtime import BUILD, HOME, SERVER, LocalModel, ModelError, fits
 
 FOLDER = HOME / "models"
 CHOSEN = HOME / "models.json"
@@ -50,12 +51,15 @@ class Source:
 
 RECOMMENDED = Source("mradermacher/OneJev1.6-4B-GGUF", "3465581343d8cbae3a63de5bb60629a5cd8387cb", "OneJev1.6-4B.Q4_K_M.gguf",
                      2708805024, "8a12b976e7d2ea60fb603720ce07e2ef5e85b9b8a2a5519cb0bf2cc72aacac8d", "apache-2.0")
-SMALLER = Source("mradermacher/OneJev1.6-0.8B-GGUF", "6d88aee6cb19c7999924063be57ded2e27d022e0", "OneJev1.6-0.8B.Q8_0.gguf",
+SMALLER_DECIDER = Source("mradermacher/OneJev1.6-0.8B-GGUF", "6d88aee6cb19c7999924063be57ded2e27d022e0", "OneJev1.6-0.8B.Q8_0.gguf",
                  811844096, "1225c4f8d907636c2d4725ae5ca33a2ba32a64e84efc6a09052839790970b3ae", "apache-2.0")
-PLANNER = Source("unsloth/Qwen3.5-2B-GGUF", "f6d5376be1edb4d416d56da11e5397a961aca8ae", "Qwen3.5-2B-Q4_K_M.gguf",
+PLANNER = Source("unsloth/gemma-4-E2B-it-GGUF", "0314792d7f1f7e229411f620751375812bb9faf2", "gemma-4-E2B-it-Q4_K_M.gguf",
+                 3106738272, "740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8", "apache-2.0")
+SMALLER_PLANNER = Source("unsloth/Qwen3.5-2B-GGUF", "f6d5376be1edb4d416d56da11e5397a961aca8ae", "Qwen3.5-2B-Q4_K_M.gguf",
                  1280835840, "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223", "apache-2.0")
-BUILT_IN = (RECOMMENDED, SMALLER, PLANNER)
 DEFAULT = {"decide": RECOMMENDED, "write": PLANNER}  # the job each model does
+SMALLER = {"decide": SMALLER_DECIDER, "write": SMALLER_PLANNER}
+BUILT_IN = (*DEFAULT.values(), *SMALLER.values())
 # This build has the processor and graphics card versions in one download.
 ENGINE = (f"https://github.com/ggml-org/llama.cpp/releases/download/{BUILD}/llama-{BUILD}-bin-win-vulkan-x64.zip",
           31161472, "4e82d3af94b8f50085916fd837c54f2e1b9f5d15a3aba3fceeaec718d0e2d6ae")
@@ -75,9 +79,48 @@ class Report:
 # Finding and downloading -----------------------------------------------------
 
 
-def find(text: str) -> list[Source]:
-    """Model files in a repository, best size first. Takes a link, `owner/name` or `owner/name:Q4_K_M`."""
+@dataclass(frozen=True)
+class Preview:
+    """What Hugging Face says about a model, before anything is downloaded."""
+
+    sources: list[Source]  # best size first
+    maker: str
+    made_from: str
+    parameters: int
+    downloads: int
+    likes: int
+    updated: str
+    problem: str  # why it can't do this job, or nothing
+    advice: str  # why it may not be a good choice, or nothing
+
+
+def preview(text: str, job: str) -> Preview:
+    """Looks a model up. Takes a link, `owner/name` or `owner/name:Q4_K_M`."""
     repo, wanted = parse(text)
+    info = _look_up(repo)
+    sources, facts, tags = _files(info, repo, wanted), info.get("gguf") or {}, set(info.get("tags", []))
+    chat, decides = str(facts.get("chat_template") or ""), bool({"system-one", "decision-model"} & tags)
+    problem = advice = ""
+    if job == "decide" and not decides:
+        if "<|im_start|>" not in chat:
+            problem = "This isn't a decision model, and it uses a chat format Caret can't ask for single-letter answers."
+        else:
+            advice = "This is a general chat model. Models made for decisions usually click more accurately."
+    elif job == "write" and not chat:
+        problem = "This model can't follow instructions. Look for one with Instruct or it in its name."
+    elif job == "write" and decides:
+        advice = "This model is made for choosing, not for writing steps."
+    made_from = next((tag.split(":")[-1] for tag in info.get("tags", []) if tag.startswith("base_model:")), "")
+    return Preview(sources, str(info.get("author") or repo.split("/")[0]), made_from, int(facts.get("total") or 0), int(info.get("downloads") or 0),
+                   int(info.get("likes") or 0), str(info.get("lastModified") or "")[:10], problem, advice)
+
+
+def room(source: Source) -> str:
+    """Where this model would run on this PC: the card's name, "processor", or "none" when it can't."""
+    return "none" if source.size > _memory() else fits(source.size) or "processor"
+
+
+def _look_up(repo: str) -> dict:
     try:
         with urllib.request.urlopen(f"{SITE}/api/models/{repo}?blobs=true", timeout=30) as reply:
             info = json.load(reply)
@@ -89,12 +132,16 @@ def find(text: str) -> list[Source]:
         raise ModelError("Couldn't reach Hugging Face. Check your internet connection.") from error
     if info.get("gated"):
         raise ModelError(f"{repo} asks you to accept its terms on Hugging Face first. Caret can't download it.")
+    return info
+
+
+def _files(info: dict, repo: str, wanted: str) -> list[Source]:
     terms = next((tag.split(":", 1)[1] for tag in info.get("tags", []) if tag.startswith("license:")), "not stated")
     found = []
     for item in info.get("siblings", []):
         name, stored = item.get("rfilename", ""), item.get("lfs") or {}
         # Skip image parts, and models split over several files.
-        if not name.lower().endswith(".gguf") or "mmproj" in name.lower() or re.search(r"-\d{5}-of-\d{5}", name) or not stored.get("sha256"):
+        if not name.lower().endswith(".gguf") or re.search(r"mmproj|(?:^|/)mtp", name.lower()) or re.search(r"-\d{5}-of-\d{5}", name) or not stored.get("sha256"):
             continue
         if wanted and wanted.casefold() not in name.casefold():
             continue
@@ -303,6 +350,13 @@ class Engine:
         self.device = "auto" if use_gpu else None
         self._running: dict[str, LocalModel] = {}
         self._used = time.monotonic()
+        self._lock = threading.RLock()  # warm() runs beside the task
+
+    def warm(self, apps: Sequence[str]) -> None:
+        """Get ready while the user is still typing, which hides most of the start-up time."""
+        if _memory() > 15 * 2**30:  # both models at once would crowd a smaller PC
+            self.decide()
+        split(self.write(), "open Paint and draw a circle", apps)  # so the model has already read the instructions
 
     def decide(self) -> LocalModel:
         return self._ready("decide")
@@ -311,15 +365,16 @@ class Engine:
         return self._ready("write")
 
     def _ready(self, job: str) -> LocalModel:
-        source = chosen(job)
-        self._used = time.monotonic()
-        model = self._running.get(job)
-        if model is None or model.model != source.path:
-            if model is not None:
-                model.close()
-            model = self._running[job] = load(source, self.device, job)
-        model.start()
-        return model
+        with self._lock:
+            source = chosen(job)
+            self._used = time.monotonic()
+            model = self._running.get(job)
+            if model is None or model.model != source.path:
+                if model is not None:
+                    model.close()
+                model = self._running[job] = load(source, self.device, job)
+            model.start()
+            return model
 
     def runs_on(self) -> str:
         return next((model.runs_on for model in self._running.values() if model.runs_on), "")
@@ -328,10 +383,14 @@ class Engine:
         if self._running and time.monotonic() - self._used > self.REST:
             self.close()
 
-    def close(self) -> None:
-        for model in self._running.values():
-            model.close()
-        self._running.clear()
+    def close(self, wait: float = -1) -> None:
+        if self._lock.acquire(timeout=wait):  # when quitting, Windows ends a model that is still starting
+            try:
+                for model in self._running.values():
+                    model.close()
+                self._running.clear()
+            finally:
+                self._lock.release()
 
 
 def added(job: str = "decide") -> list[Source]:
@@ -339,7 +398,7 @@ def added(job: str = "decide") -> list[Source]:
 
 
 def choices(job: str = "decide") -> list[Source]:
-    return [DEFAULT[job], *([SMALLER] if job == "decide" else []), *added(job)]
+    return [DEFAULT[job], SMALLER[job], *added(job)]
 
 
 def chosen(job: str = "decide") -> Source:

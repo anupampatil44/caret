@@ -52,6 +52,7 @@ class Api:
         self._target: screen.Window | None = None
         self._current: dict | None = None
         self._reads: dict[str, list[str]] = {}
+        self._found: dict[str, models.Source] = {}  # files in the model card on screen
         self._undo: list = []
         self._busy = threading.Lock()  # one task or model change at a time
         self._keys = Hotkeys({"open_keys": self.show_bar, "stop_keys": self.stop})
@@ -77,7 +78,7 @@ class Api:
 
     def _models(self) -> list[dict]:
         return [{"id": source.sha256, "job": job, "name": source.repo, "file": source.file, "size": source.size, "license": source.license, "used": source == models.chosen(job),
-                 "kind": "recommended" if source == models.DEFAULT[job] else "smaller" if source == models.SMALLER else "added", "here": source.path.is_file()}
+                 "kind": "recommended" if source == models.DEFAULT[job] else "smaller" if source == models.SMALLER[job] else "added", "here": source.path.is_file()}
                 for job in models.DEFAULT for source in models.choices(job)]
 
     # Tasks -------------------------------------------------------------------
@@ -91,6 +92,15 @@ class Api:
         self._current = None
         self._push(current=None)
         self._place("bar")
+        threading.Thread(target=self._warm, daemon=True).start()
+
+    def _warm(self) -> None:
+        if self._busy.locked() or not models.installed():
+            return
+        try:
+            self._engine.warm(self._worker.submit(apps.allowed_names).result())
+        except models.ModelError:
+            log.info("warming up failed", exc_info=True)  # a task that needs the model will show the reason
 
     def hide_bar(self) -> None:
         """Park the window off screen. A page that is really hidden stops drawing and comes back blank."""
@@ -228,11 +238,23 @@ class Api:
             self._push(installed=True, card=self._card(), models=self._models())
         self._job(work)
 
-    def add_model(self, name: str, job: str) -> None:
-        def work():
-            self._push(job={"title": "Looking on Hugging Face"})
-            self._try_model(models.find(str(name))[0], job)
-        self._job(work)
+    def find_model(self, name: str, job: str) -> dict:
+        """A card about a model on Hugging Face. Nothing is downloaded until the user chooses a file."""
+        try:
+            found = models.preview(str(name), job)
+        except models.ModelError as error:
+            return {"error": str(error)}
+        self._found = {source.sha256: source for source in found.sources}
+        files = [{"id": source.sha256, "file": Path(source.file).name, "size": source.size, "room": models.room(source)} for source in found.sources[:5]]
+        return {"name": found.sources[0].repo, "link": f"{models.SITE}/{found.sources[0].repo}", "maker": found.maker, "madeFrom": found.made_from, "parameters": found.parameters,
+                "downloads": found.downloads, "likes": found.likes, "updated": found.updated, "license": found.sources[0].license, "problem": found.problem, "advice": found.advice, "files": files}
+
+    def add_model(self, model: str, job: str) -> None:
+        self._job(lambda: self._try_model(self._found[model], job))
+
+    def open_link(self, link: str) -> None:
+        if str(link).startswith(models.SITE + "/"):
+            os.startfile(link)
 
     def use_model(self, model: str, job: str) -> None:
         self._job(lambda: self._try_model(self._source(model, job), job))
@@ -313,7 +335,7 @@ class Api:
     def quit(self) -> None:
         self._quitting = True
         self.stop()
-        self._engine.close()
+        self._engine.close(wait=2)
         for window in (self._float, self._main):
             window.destroy()
 
@@ -471,5 +493,5 @@ def start(hidden: bool = False) -> int:
             api.show_main()
     threading.Thread(target=listen, daemon=True).start()
     webview.start(api._ready, (hidden,), icon=str(WEB / "caret.ico"))
-    api._engine.close()
+    api._engine.close(wait=2)
     os._exit(0)  # don't wait for a download or a model that is still answering

@@ -3,7 +3,7 @@ import subprocess
 
 import pytest
 
-from caret import actions
+from caret import actions, apps
 from caret.actions import ActionError, Plan, Question, plan
 
 
@@ -168,3 +168,41 @@ def test_websites_open_by_name_and_in_the_browser_asked_for(monkeypatch):
         ("https://youtube.com", ""), ("chrome.exe", "https://youtube.com"), ("chrome.exe", "https://youtube.com"), ("msedge.exe", "https://youtube.com"),
         ("chrome.exe", "https://youtube.com/results?search_query=cat+videos"), ("https://google.com/search?q=tea+%26+cake", "")]
     assert actions.plan("open something odd in chrome", {}) is None
+
+
+@pytest.mark.parametrize("sure, asks", [(0.95, False), (0.7, True), (0.4, None)])
+def test_unsure_guesses_about_settings_need_a_yes(sure, asks):
+    class Guess:
+        def ask(self, state, question, options):
+            return [sure if option == "Mouse" else 0.0 for option in options]
+    job = actions.plan_with_model(Guess(), "the pointer is odd")
+    assert (None if job is None else bool(job.approve)) is asks
+
+
+@pytest.fixture
+def few_apps(monkeypatch):
+    names = ("Calculator", "Clock", "Google Chrome", "Microsoft News", "Notepad", "Outlook", "Paint", "Photos")
+    monkeypatch.setattr(apps, "load_apps", lambda: tuple(apps.App(name, name) for name in names))
+
+
+@pytest.mark.parametrize("request_text, expected", [
+    ("open word", "Open Word on the web"), ("launch spotify please", "Open Spotify on the web"), ("Hey, can you pull up my downloads for me?", "Open Downloads"), ("take me to youtube", "Open youtube.com in your browser"),
+    ("i need a calculator", "Open Calculator"), ("chrome", "Open Google Chrome"), ("open my email", "Open Outlook"), ("watch netflix", "Open netflix.com in your browser"),
+    ("google best pizza near me", "Open google.com in your browser"), ("google maps", "Open google.com/maps in your browser"), ("look up how tall everest is", "Open web search in your browser"),
+    ("find me videos about sourdough", "Open youtube.com in your browser"), ("make it louder", "Turn the volume up"), ("turn the volume down", "Turn the volume down"),
+    ("take a screenshot", "Take a screenshot"), ("get rid of notes.txt", "Move notes.txt to the Recycle Bin"), ("i want to write something", None), ("fix it", None), ("email notes.txt to Sam", None),
+])
+def test_casual_wording(folders, few_apps, request_text, expected):
+    job = plan(request_text, folders)
+    assert (job and job.summary) == expected
+
+
+def test_misspelt_names_are_suggested_not_opened(folders, few_apps):
+    question = plan("open wrod", folders)
+    assert isinstance(question, Question) and "Word" in question.options
+    assert "Paint" in plan("open piant", folders).options
+    assert plan("open zorbtastic", folders) is None
+
+
+def test_a_bare_name_inside_a_bigger_request_is_not_a_command(folders, few_apps):
+    assert plan("photos", folders).summary == "Open Photos" and plan("photos", folders, part=True) is None

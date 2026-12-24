@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from caret.planner import split
+from caret.planner import changed_meaning, split
 from caret.runtime import ModelError
 
 
@@ -21,7 +21,7 @@ def test_steps_come_back_in_order():
 
 @pytest.mark.parametrize("step", ["delete other.pdf", "send to sam@example.com", r"move a.pdf to C:\Windows", "type 99"])
 def test_made_up_details_are_refused(step):
-    with pytest.raises(ModelError, match="wasn't sure"):
+    with pytest.raises(ModelError, match="not sure"):
         split(Writer(json.dumps({"steps": ["open a.pdf", step]})), "open a.pdf and tidy up")
 
 
@@ -29,3 +29,29 @@ def test_made_up_details_are_refused(step):
 def test_unusable_replies_are_reported(reply):
     with pytest.raises(ModelError):
         split(Writer(reply), "do two things")
+
+
+@pytest.mark.parametrize("request_, steps", [
+    ("after renaming draft.docx to final.docx, open it", ["rename final.docx to draft.docx", "open final.docx"]),  # swapped round
+    ("before you delete photo.png copy it to Pictures", ["copy photo.png to Pictures"]),  # left out the delete
+    ("move a.pdf to Documents and rename it to b.pdf", ["move a.pdf to Documents", "rename b.pdf"]),  # rename what?
+    ("find resume.docx and open it", ["find resume.docx", "send resume.docx"]),  # nobody said send
+    ("don't delete a.txt, just open it", ["open a.txt", "delete a.txt"]),
+    ("put w2.pdf in Taxes", ["copy w2.pdf to Taxes"]),
+    ("open Downloads and Documents", ["open Downloads", "open Documents", "open Downloads"]),
+    ("find resume.docx and email it to Priya", ["find resume.docx"]),  # left out the email
+    ("write something nice", ["open Notepad", "type WORDS"]),
+])
+def test_steps_that_change_the_meaning_are_refused(request_, steps):
+    assert changed_meaning(request_, steps)
+
+
+@pytest.mark.parametrize("request_, steps", [
+    ("after renaming draft.docx to final.docx, open it", ["rename draft.docx to final.docx", "open final.docx"]),
+    ("don't delete anything, just open Downloads", ["open Downloads"]),
+    ("open Notepad and write remember to pay rent and delete old emails", ["open Notepad", "write remember to pay rent and delete old emails"]),
+    ("take a.pdf from Downloads and put it in Documents", ["move a.pdf to Documents"]),
+    ("find a.pdf and email it to Sam", ["find a.pdf", "email a.pdf to Sam"]),
+])
+def test_faithful_steps_are_kept(request_, steps):
+    assert not changed_meaning(request_, steps)

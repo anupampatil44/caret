@@ -13,7 +13,7 @@ import re
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal, Protocol
 
 from caret import actions, apps, hands, planner, screen
@@ -21,6 +21,7 @@ from caret.picker import Choice, Model, choose
 from caret.screen import Control, Window
 
 MOST_CLICKS = 5  # per step
+GUESS = "This is Caret's best guess at what you mean."
 FINISHED = ("Look at the task and what was done so far. Has the whole task been carried out?",
             "yes: what was done completes the task", "no: something in the task still has to be done")
 # Never controlled, whatever the user's permissions say.
@@ -54,6 +55,14 @@ class CannotDo(Exception):
     """This step can't be done. The message is safe to show and says what to do next."""
 
 
+class Confused(CannotDo):
+    """Caret doesn't know what this is. Searching the web for `words` might help the user."""
+
+    def __init__(self, message: str, words: str):
+        super().__init__(message)
+        self.words = words
+
+
 class Models(Protocol):
     def decide(self) -> Model: ...
     def write(self): ...
@@ -76,7 +85,7 @@ class Task:
         self.allowed: set[str] = set()
         self.said: list[str] = []
         self.opening: tuple[str, set[int]] | None = None
-        self.in_app = self.typed = False
+        self.in_app = self.typed = self.guess = False
 
     def run(self) -> Result:
         try:
@@ -90,28 +99,59 @@ class Task:
             return Result("done", " ".join(self.said[-2:]), self.undo)
         except Stopped:
             return Result("stopped", "Stopped. Nothing more will happen.", self.undo)
+        except Confused as error:
+            return Result("failed", self._offer_search(error), self.undo)
         except Exception as error:
             # Every expected error carries a message written for the user. Anything else is a bug.
             known = isinstance(error, (CannotDo, actions.ActionError, hands.HandsError, planner.ModelError))
             return Result("failed", str(error) if known else f"Something went wrong inside Caret ({type(error).__name__}).", self.undo)
 
+    def _offer_search(self, error: Confused) -> str:
+        """The words leave this PC, so show them first and search only if the user says so."""
+        if self.stop.is_set() or self.ask(Ask(str(error), [("Search for", error.words)], [("search", "Search the web")])) != "search" or self.stop.is_set():
+            return str(error)
+        try:
+            actions.web_search(error.words).run()
+        except actions.ActionError as problem:
+            return str(problem)
+        self._told(f"Searched the web for “{error.words}”", "Browser", "")
+        return "I didn't know how to do that, so I opened a web search for it."
+
     # Steps -------------------------------------------------------------------
 
     def _steps(self) -> list[str]:
-        if not re.search(r"\b(?:and|then|after|before)\b|[,;]", self.request, re.IGNORECASE):
-            return [self.request]
         try:
             if actions.plan(self.request) is not None:
                 return [self.request]
         except actions.ActionError:
             return [self.request]
-        return self._simple_steps() or planner.split(self.models.write(), self.request)
+        several = re.search(r"\b(?:and|then|after|before)\b|[,;]", self.request, re.IGNORECASE)
+        if several and (steps := self._simple_steps()):
+            return steps
+        if not several and (recipe(self.request) or _CLICK.match(self.request)):
+            return [self.request]
+        try:
+            steps = planner.split(self.models.write(), self.request, apps.allowed_names())
+        except planner.Unsure as error:
+            if several:
+                raise Confused(str(error), self.request) from error
+            return [self.request]  # it may still be about something in the window in front
+        if not several and not all(self._can_do(step) for step in steps):
+            return [self.request]  # the model made up a command, so don't trust the rest
+        self.guess = not several and steps != [self.request]
+        return steps
+
+    def _can_do(self, step: str) -> bool:
+        try:
+            return bool(recipe(step) or _CLICK.match(step) or actions.plan(step))
+        except actions.ActionError:
+            return True  # understood, but that file isn't there
 
     def _simple_steps(self) -> list[str]:
         """Split without a model when every part is something Caret already knows how to do."""
         parts = [part.strip() for part in re.split(r",?\s+(?:and then|and|then)\s+|,\s+", self.request, flags=re.IGNORECASE)]
         try:
-            return parts if all(recipe(part) or re.match(r"(?:click|tap|select|choose) ", part, re.IGNORECASE) or isinstance(actions.plan(part), actions.Plan) for part in parts) else []
+            return parts if all(recipe(part) or _CLICK.match(part) or isinstance(actions.plan(part, part=True), actions.Plan) for part in parts) else []
         except actions.ActionError:  # "move it to Documents" needs the model to say what "it" is
             return []
 
@@ -121,6 +161,8 @@ class Task:
         if job is None:
             self._in_app(step)
             return True
+        if self.guess and not job.opens and not job.approve:  # opening the wrong thing is harmless, changing it isn't
+            job = replace(job, approve=GUESS)
         if job.approve or self.every_step:
             self._approve(f"{job.summary}?", [("Where", job.detail)] if job.detail else [], job.approve)
         self._check()
@@ -161,10 +203,14 @@ class Task:
     def _in_app(self, step: str) -> None:
         if found := re.fullmatch(r"(?:open|launch|start) (?:the )?([\w .+-]+?)(?: app)?", step, re.IGNORECASE):
             if not self.in_app:
-                raise CannotDo(f"I couldn't find an app or website called “{found[1]}”, or Caret isn't allowed to open it. For a website, use its address, such as example.com.")
+                raise Confused(f"I couldn't find an app or website called “{found[1]}”, or Caret isn't allowed to open it.", found[1])
+        kind, *parts = recipe(step) or ("click",)
+        if kind == "close" and parts[0] and not self._choose_window(parts[0]):
+            kind = "click"  # "close the sidebar" is a button, not a window
         window = self._window()
         self._permit(window)
-        kind, *parts = recipe(step) or ("click",)
+        if kind == "close":
+            return self._close(window)
         if kind == "sum" and "calc" in (window.process + window.title).casefold():
             return self._calculate(window, parts[0])
         if kind == "type":
@@ -235,7 +281,7 @@ class Task:
                 if done:
                     self.said.append("I couldn't tell if that finished it, so please check.")
                     return
-                raise CannotDo(f"I couldn't find that in {app_name(window)}. Try naming the button or field you can see.")
+                raise Confused(f"I couldn't find that in {app_name(window)}. Try naming the button or field you can see.", f"how to {step} in {app_name(window)}")
             control = controls[choice.index]
             if control.kind in {"Edit", "Document"} and not done:
                 raise CannotDo("I found a text field, but not what to type. Put the words in quotes.")
@@ -273,6 +319,24 @@ class Task:
             self._approve(f"Press {keys}?", [("App", app_name(window))], "This may send what was typed.")
         hands.press(window, keys)
         self._told(f"Pressed {keys}", app_name(window), "")
+
+    def _choose_window(self, name: str) -> bool:
+        """Work in the open window with this name. False when there is none."""
+        found = [window for window in screen.list_windows() if window.pid != os.getpid() and name.casefold() in f"{window.title} {window.process}".casefold()]
+        if len(found) > 1 and self.window not in found:
+            raise CannotDo(f"Several {name} windows are open. Click the one you mean, then ask again.")
+        if found and self.window not in found:
+            self.window, self.opening = found[0], None
+        return bool(found)
+
+    def _close(self, window: Window) -> None:
+        hands.close(window)
+        for _ in range(20):
+            time.sleep(0.1)
+            if not window.exists:
+                self.window = None
+                return self._told(f"Closed {app_name(window)}", app_name(window), "")
+        raise CannotDo(f"{app_name(window)} is still open. It may be asking whether to save your work.")
 
     def _calculate(self, window: Window, keys: str) -> None:
         hands.press(window, "esc")
@@ -396,6 +460,9 @@ class Task:
             raise Stopped
 
 
+_CLICK = re.compile(r"(?:click|tap|select|choose|press) ", re.IGNORECASE)
+
+
 def app_name(window: Window) -> str:
     """Store apps all run inside one Windows process, so those go by their title."""
     if window.process.casefold() == "applicationframehost.exe":
@@ -421,6 +488,8 @@ def recipe(step: str) -> tuple[str, ...] | None:
         if (quoted := re.fullmatch(r"[\"“'](.+)[\"”'](?: in .+)?", words)) is not None:
             words = quoted[1]
         return "type", words, found[2] or ""
+    if found := re.fullmatch(r"(?:close|quit|exit)(?: (?:this|it|(?:this |the )?(?:window|app)|(?:this |the )?([\w .+-]+?)(?: window| app)?))?", text, re.IGNORECASE):
+        return ("press", "ctrl+w") if (found[1] or "").casefold() == "tab" else ("close", found[1] or "")
     if found := re.fullmatch(r"search (?:for )?(.+?)(?: (?:in|on) (?:the )?[\w ]+)?", text, re.IGNORECASE):
         return "search", found[1].strip("\"“”'")
     if found := re.fullmatch(r"(?:press|hit) ((?:(?:ctrl|control|shift|alt)\s*\+\s*)*[\w ]+)", text, re.IGNORECASE):

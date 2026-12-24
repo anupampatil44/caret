@@ -19,6 +19,7 @@ user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = [wintypes.POIN
 user32.GetAncestor.argtypes, user32.GetAncestor.restype = [wintypes.HWND, wintypes.UINT], wintypes.HWND
 user32.SetForegroundWindow.argtypes = user32.IsIconic.argtypes = [wintypes.HWND]
 user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 
 INVOKE, TOGGLE, EXPAND, SELECT, VALUE, TEXT = 10000, 10015, 10005, 10010, 10002, 10014
 KEYS = {"enter": "{Enter}", "return": "{Enter}", "tab": "{Tab}", "escape": "{Esc}", "esc": "{Esc}", "space": "{Space}", "backspace": "{Back}", "delete": "{Delete}",
@@ -117,6 +118,11 @@ def write(window: Window, text: str, pause: float = 0.01) -> None:
 def press(window: Window, keys: str) -> None:
     focus(window)
     auto.SendKeys(parse_keys(keys), waitTime=0.05)
+
+
+def close(window: Window) -> None:
+    """The same as pressing the X, so the app can still ask about unsaved work."""
+    user32.PostMessageW(window.handle, 0x0010, 0, 0)
 
 
 def parse_keys(keys: str) -> str:

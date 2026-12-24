@@ -1,8 +1,9 @@
+import json
 import threading
 
 import pytest
 
-from caret import actions, agent
+from caret import actions, agent, apps
 from caret.agent import Task, arithmetic, recipe
 from caret.hands import HandsError, parse_keys
 from caret.screen import Control, Window
@@ -15,6 +16,7 @@ WINDOW = Window(1, "Inbox - Mail", "mail.exe", 10)
     ("search for black holes", ("search", "black holes")), ("press ctrl+s", ("press", "ctrl+s")), ("press Enter", ("press", "Enter")),
     ("save it as groceries", ("save", "groceries")), ("save the drawing as sun", ("save", "sun")), ("save", ("save", "")),
     ("work out 45 times 12", ("sum", "45*12")), ("click Reply", None), ("put this message away", None), ('put "hi" in the subject field', ("type", "hi", "subject")), ("press the blue button", None),
+    ("close this", ("close", "")), ("close the window", ("close", "")), ("close this tab", ("press", "ctrl+w")), ("quit Spotify", ("close", "Spotify")),
 ])
 def test_known_steps_need_no_model(step, expected):
     assert recipe(step) == expected
@@ -34,7 +36,7 @@ def test_keys():
 
 
 class Brain:
-    """Picks the control called `pick`, and says the task is finished after one click."""
+    """Picks the control called `pick`, says the task is finished after one click, and always splits a request into `steps`."""
 
     def __init__(self, pick="", steps=()):
         self.pick, self.steps = pick, steps
@@ -42,7 +44,8 @@ class Brain:
     def decide(self):
         return self
 
-    write = decide
+    def write(self):
+        return type("Writer", (), {"write": lambda _, messages, shape: json.dumps({"steps": self.steps})})()
 
     def yes(self, state, question):
         return 1.0
@@ -130,8 +133,12 @@ def test_language_model_cannot_add_its_own_words(desk):
 
 def test_unknown_app_is_explained(desk, monkeypatch):
     monkeypatch.setattr(actions, "resolve_app", lambda name: None)
-    result, _ = run("open Zorbtastic", Brain())
-    assert result.status == "failed" and "Zorbtastic" in result.message
+    searched = []
+    monkeypatch.setattr(actions.os, "startfile", lambda target, arguments="": searched.append(target))
+    result, asked = run("open Zorbtastic", Brain(), ["no"])
+    assert result.status == "failed" and "Zorbtastic" in result.message and asked == [result.message] and searched == []
+    result, _ = run("open Zorbtastic", Brain(), ["search"])
+    assert result.status == "failed" and searched == ["https://duckduckgo.com/?q=Zorbtastic"]
 
 
 def test_duplicate_file_names_are_resolved_by_asking(desk, tmp_path, monkeypatch):
@@ -145,3 +152,41 @@ def test_duplicate_file_names_are_resolved_by_asking(desk, tmp_path, monkeypatch
     assert result.status == "done" and (folders["documents"] / "ideas.txt").exists() and (folders["desktop"] / "notes.txt").exists()
     result.undo[0]()
     assert (folders["documents"] / "notes.txt").exists()
+
+
+@pytest.fixture
+def pc(monkeypatch):
+    """A PC with three apps, where opening things only makes a list."""
+    installed = tuple(apps.App(name, name) for name in ("Notepad", "Paint", "Paint 3D"))
+    opened = []
+    monkeypatch.setattr(apps, "load_apps", lambda: installed)
+    monkeypatch.setattr(actions.os, "startfile", lambda target, arguments="": opened.append(target))
+    return opened
+
+
+def test_vague_request_opens_the_best_app_without_asking(desk, pc):
+    result, asked = run("something to draw with", Brain(steps=["open Paint"]))
+    assert result.status == "done" and pc == ["Paint"] and asked == []
+
+
+def test_a_guess_that_changes_something_asks_first(desk, pc, monkeypatch):
+    monkeypatch.setattr(actions, "_theme", lambda dark: actions.Plan("Turn on dark mode", lambda: pc.append("dark") or actions.Done("Dark.")))
+    result, asked = run("my eyes hurt", Brain(steps=["turn on dark mode"]), ["no"])
+    assert result.status == "stopped" and asked == ["Turn on dark mode?"] and pc == []
+
+
+def test_unclear_request_changes_nothing_and_offers_a_search(desk, pc):
+    result, asked = run("tidy up and sort it all out", Brain(steps=[]), ["no"])
+    assert result.status == "failed" and "not sure" in result.message and len(asked) == 1 and desk == pc == []
+
+
+def test_closing_uses_the_named_window(desk, monkeypatch):
+    other, closed = Window(2, "Song - Spotify", "spotify.exe", 11), []
+    monkeypatch.setattr(agent.screen, "list_windows", lambda: [WINDOW, other])
+    monkeypatch.setattr(agent.hands, "close", lambda window: (closed.append(window), monkeypatch.setattr(Window, "exists", False)))
+    assert run("close Spotify", Brain())[0].status == "done" and closed == [other]
+
+
+def test_made_up_commands_are_not_started(desk, pc):
+    result, _ = run("make a picture", Brain(steps=["open Paint", "drag and drop the picture"]), ["no"], window=None)
+    assert result.status == "failed" and pc == []

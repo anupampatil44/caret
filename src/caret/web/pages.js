@@ -138,7 +138,7 @@ function modelsPage(app) {
       ? notice("private", "check", `Now using ${state.checked.name}`, `It got ${state.checked.right} of ${state.checked.total} quick questions right, ${state.checked.seconds} s each. That only shows it works, not that it's as good as the recommended model.`)
       : notice("warn", "alert", `${state.checked.name} did badly`, `It got ${state.checked.right} of ${state.checked.total} quick questions right, so Caret kept your current model.`, button("Use it anyway", { onClick: () => app.api.keep_model() }))),
     modelGroup(app, "decide", "Decision model", "Chooses what to click. Use a System One model."),
-    modelGroup(app, "write", "Language model", "Splits bigger requests into steps. Use any chat model."),
+    modelGroup(app, "write", "Language model", "Works out what you mean and turns it into steps. Use any chat model."),
     group("Speed", row("Use the graphics card", state.card ? `${state.card}. Caret switches to the processor by itself when the card is full or fails.` : "No separate graphics card with enough free memory, so Caret uses the processor.",
       toggle("Use the graphics card", state.settings.gpu, (value) => app.setting("gpu", value), "gpu"))),
   ];
@@ -147,19 +147,51 @@ function modelsPage(app) {
 function modelGroup(app, job, title, detail) {
   const { state } = app;
   const about = {
-    recommended: "Recommended. Best results in our tests.",
+    recommended: "Recommended. The best balance of accuracy, speed and size in our tests.",
     smaller: "Smaller and faster, but makes more mistakes. Useful on a PC without a graphics card.",
     added: "Added by you.",
   };
-  const add = () => { if (name.value.trim() && !state.job) app.api.add_model(name.value, job); };
-  const name = h("input", { type: "text", class: "text", placeholder: "Add from Hugging Face: owner/name or a link", "aria-label": `Add a ${title.toLowerCase()} from Hugging Face`, "data-key": `add-${job}`, spellcheck: "false",
-    onkeydown: (event) => { if (event.key === "Enter") add(); } });
+  const found = state.found[job] || {};
+  const show = (card) => app.set({ found: { ...state.found, [job]: card } });
+  const look = async () => {
+    const text = name.value.trim();
+    if (!text || found.looking) return;
+    show({ text, looking: true });
+    show({ text, ...await app.api.find_model(text, job) });
+  };
+  const name = h("input", { type: "text", class: "text", value: found.text || "", placeholder: "Paste a Hugging Face link, or type owner/name", "aria-label": `Find a ${title.toLowerCase()} on Hugging Face`, "data-key": `add-${job}`, spellcheck: "false",
+    onkeydown: (event) => { if (event.key === "Enter") look(); } });
   return group(title, h("p", { class: "group-note" }, detail),
     ...state.models.filter((model) => model.job === job).map((model) => row(model.name, `${about[model.kind]} ${(model.size / 1e9).toFixed(1)} GB, licence: ${model.license}.`,
       h("div", { class: "row-buttons" }, model.kind === "added" && button("Remove", { kind: "danger", onClick: () => app.api.remove_model(model.id, job), disabled: !!state.job }),
         model.used ? h("span", { class: "status status-done" }, icon("check", 14), "In use")
           : button(model.here ? "Use" : "Download", { onClick: () => app.api.use_model(model.id, job), disabled: !!state.job, focusKey: `use-${job}-${model.id}` })))),
-    h("div", { class: "row" }, name, button("Add", { iconName: "download", onClick: add, disabled: !!state.job })));
+    h("div", { class: "row" }, name, button(found.looking ? "Looking…" : "Look up", { iconName: "search", onClick: look, disabled: found.looking, focusKey: `look-${job}` })),
+    found.error && h("div", { class: "row model-error", role: "alert" }, icon("alert", 16), h("span", { class: "row-text" }, found.error)),
+    found.files && modelCard(app, job, found, () => show({})));
+}
+
+function short(number) {
+  return new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(number);
+}
+
+function modelCard(app, job, card, close) {
+  const { state } = app;
+  const file = card.files.find((item) => item.id === card.file) || card.files[0];
+  const room = { none: ["alert", "Too big for this PC's memory"], processor: ["clock", "Runs on the processor, so it will be slower"] }[file.room] || ["check", `Fits on your ${file.room}`];
+  const blocked = card.problem || file.room === "none";
+  const fact = (label, value) => value && h("div", null, h("dt", null, label), h("dd", null, value));
+  const files = h("select", { "aria-label": "Version to download", "data-key": `file-${job}`, onchange: (event) => app.set({ found: { ...state.found, [job]: { ...card, file: event.target.value } } }) },
+    card.files.map((item, index) => h("option", { value: item.id, selected: item.id === file.id }, `${item.file}, ${(item.size / 1e9).toFixed(1)} GB${index === 0 ? " (recommended)" : ""}`)));
+  return h("article", { class: "model-card", "aria-label": card.name },
+    h("div", { class: "model-top" }, h("div", null, h("h3", null, card.name.split("/")[1]), h("p", { class: "muted" }, `By ${card.maker}${card.madeFrom ? `, made from ${card.madeFrom}` : ""}`)),
+      iconButton("close", "Close preview", close)),
+    h("dl", { class: "model-facts" }, fact("Size", card.parameters && `${short(card.parameters)} parameters`), fact("Licence", card.license), fact("Downloads", short(card.downloads)), fact("Likes", short(card.likes)), fact("Updated", card.updated)),
+    card.problem ? h("p", { class: "model-check is-bad" }, icon("alert", 16), card.problem) : h("p", { class: "model-check" }, icon("check", 16), `Works as a ${job === "decide" ? "decision" : "language"} model`),
+    card.advice && h("p", { class: "model-check is-warn" }, icon("alert", 16), card.advice),
+    h("p", { class: `model-check${file.room === "none" ? " is-bad" : file.room === "processor" ? " is-warn" : ""}` }, icon(room[0], 16), room[1]),
+    h("div", { class: "model-actions" }, files, button("View on Hugging Face", { onClick: () => app.api.open_link(card.link) }),
+      button(`Download ${(file.size / 1e9).toFixed(1)} GB`, { kind: "primary", iconName: "download", disabled: !!(blocked || state.job), onClick: () => { close(); app.api.add_model(file.id, job); }, focusKey: `get-${job}` })));
 }
 
 function jobNotice(app) {
@@ -216,7 +248,7 @@ function setupWindow(app) {
       point("shieldCheck", "Private", "The AI runs on this PC. No account and no key."),
       point("shield", "You stay in charge", "Caret asks before it sends, buys, deletes or installs anything."),
       point("stop", "Stop at any time", ["Press ", shortcut(state.settings.stop_keys), " from any app."]),
-      point("download", "One download", "The AI models are about 4 GB. After that, Caret works offline.")),
+      point("download", "One download", "The AI models are about 6 GB. After that, Caret works offline.")),
     jobNotice(app),
     h("div", { class: "setup-actions" }, button(state.job ? "Downloading…" : state.jobError ? "Try again" : "Download and set up", { kind: "primary", onClick: () => app.api.install(), disabled: !!state.job, focusKey: "setup-next" }))];
   const ready = () => [h("h1", null, "Caret is ready"),

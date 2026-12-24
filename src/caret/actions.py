@@ -19,11 +19,11 @@ import uuid
 import winreg
 from collections.abc import Callable
 from ctypes import wintypes
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import quote_plus
 
-from caret.apps import resolve_app
+from caret.apps import resolve_app, similar
 
 
 @dataclass(frozen=True)
@@ -145,47 +145,64 @@ _SITES = {"youtube": "youtube.com", "google": "google.com", "gmail": "mail.googl
           "facebook": "facebook.com", "instagram": "instagram.com", "twitter": "x.com", "x": "x.com", "whatsapp web": "web.whatsapp.com", "netflix": "netflix.com",
           "amazon": "amazon.com", "ebay": "ebay.com", "wikipedia": "wikipedia.org", "chatgpt": "chatgpt.com", "hugging face": "huggingface.co",
           "stack overflow": "stackoverflow.com", "twitch": "twitch.tv"}
+# Opened in the browser when the app itself isn't installed.
+_ONLINE = {"word": "word.cloud.microsoft", "excel": "excel.cloud.microsoft", "powerpoint": "powerpoint.cloud.microsoft", "outlook": "outlook.live.com",
+           "teams": "teams.microsoft.com", "spotify": "open.spotify.com", "discord": "discord.com/app", "whatsapp": "web.whatsapp.com", "telegram": "web.telegram.org",
+           "slack": "app.slack.com/client", "notion": "notion.so", "canva": "canva.com", "figma": "figma.com", "vs code": "vscode.dev", "visual studio code": "vscode.dev"}
+_OPEN = r"(?:open|launch|start|run|go to|visit|show(?: me)?|pull up|bring up|fire up|take me to|switch to)(?: up)?(?: my| the| a| an)?"
 _SEARCHES = {"youtube": "youtube.com/results?search_query=", "google": "google.com/search?q=", "wikipedia": "wikipedia.org/w/index.php?search=",
              "amazon": "amazon.com/s?k=", "github": "github.com/search?q=", "reddit": "reddit.com/search/?q="}
 
 
-def plan(request: str, folders: dict[str, Path] | None = None) -> Plan | Question | None:
-    """What a request would do, a question when it could mean several things, or None when it isn't a built-in job."""
+def plan(request: str, folders: dict[str, Path] | None = None, part: bool = False) -> Plan | Question | None:
+    """What a request would do, a question when it could mean several things, or None when it isn't a built-in job.
+
+    `part` means this came from a bigger request, where a bare name such as "excel" is not a request to open it.
+    """
     text = " ".join(request.split())
-    text = re.sub(r"^(?:hey |ok )?(?:please |can you |could you |would you )*", "", text, flags=re.IGNORECASE)
-    text = re.sub(r"(?:,? please)?[.!?]*$", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"^(?:(?:hey|ok|caret|please|just|can you|could you|would you|i want to|i need to|i'd like to|let's),? )*", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"(?:,? (?:please|for me|now|thanks))*[.!?]*$", "", text, flags=re.IGNORECASE)
     folders = personal_folders() if folders is None else folders
 
     def match(pattern: str) -> tuple[str, ...] | None:
         found = re.fullmatch(pattern, text, re.IGNORECASE)
         return tuple(part or "" for part in found.groups()) if found else None
 
-    setting = _setting(text)
-    if setting:
+    if setting := _setting(text) or _quick(text):
         return setting
     if found := match(r"rename (?:the )?(?:file |folder )?(.+) (?:to|as) (.+)"):
         return _whole(found) and _rename(*found, folders)
-    if found := match(r"(move|copy) (?:the )?(?:file |folder )?(.+) (?:in)?to (.+)"):
+    if found := match(r"(move|copy|put) (?:the )?(?:file |folder )?([^\"“].*) (?:to|into|in) (.+)"):
         return _whole(found) and _transfer(*found, folders)
-    if found := match(r"(?:delete|recycle|bin) (?:the )?(?:file |folder )?(.+)"):
+    if found := match(r"(?:delete|recycle|bin|get rid of) (?:the )?(?:file |folder )?(.+)"):
         return _whole(found) and _delete(found[0], folders)
-    if found := match(rf"(?:create|make|add) (?:a |an )?(?:new )?folder (?:called |named )?(.+?)(?: (?:in|on|inside) ({_PLACE}))?"):
+    if found := match(rf"(?:create|make|add) (?:a |an )?(?:new )?folders? (?:called |named )?(.+?)(?: (?:in|on|inside) ({_PLACE}))?"):
         return _whole(found) and _new_folder(*found, folders)
     if found := match(rf"(?:write|save|put) [\"“](.+)[\"”] (?:to|in|into|as) (?:a (?:new )?(?:file|note) (?:called |named )?)?(.+?)(?: (?:in|on) ({_PLACE}))?"):
         return _whole(found[1:]) and _new_note(*found, folders)
     in_browser = rf"(?: (?:in|on|with|using) ({_BROWSER}))?"
-    if found := match(rf"search ({'|'.join(_SEARCHES)}) for (.+?){in_browser}"):
+    if found := match(rf"search ({'|'.join(_SEARCHES)})(?:\.\w+)? for (.+?){in_browser}"):
         return _whole(found) and _search_site(*found)
     if found := match(rf"search (?:for )?(.+?) on ({'|'.join(_SEARCHES)}){in_browser}"):
         return _whole(found) and _search_site(found[1], found[0], found[2])
+    if found := match(r"(?:search (?:the )?(?:web|internet|online) for|look up|google) (.+)"):
+        if not text.casefold().startswith("google"):
+            return _whole(found) and web_search(_bare(found[0]))
+        if not _by_name(text, folders):  # "google maps" is a site, not a search
+            return _whole(found) and _search_site("google", found[0], "")
+    if found := match(r"(?:watch|play|find|show)(?: me)?(?: some| a)? (?:videos?|clips?) (?:of|about|on|for) (.+)"):
+        return _whole(found) and _search_site("youtube", found[0], "")
     if found := match(rf"(?:open|launch|start) (?:up )?({_BROWSER}),? (?:and|then|and then) (?:go to|open|visit) (.+)"):
         return _whole(found) and _website(found[1], found[0])
-    if found := match(rf"(?:open|launch|start|go to|visit|show)(?: up)? (.+) (?:in|on|with|using) ({_BROWSER})"):
+    if found := match(rf"{_OPEN} (.+) (?:in|on|with|using) ({_BROWSER})"):
         return _whole(found) and _website(*found)
     if found := match(r"(?:find|show me|where is|where's|locate) (?:the )?(?:file )?(.+)"):
-        return _whole(found) and _show(found[0], folders)
-    if found := match(r"(?:open|launch|start|go to|visit|show)(?: up)? (.+)"):
-        return _whole(found) and _open(found[0], folders)
+        if job := _whole(found) and _show(found[0], folders):
+            return job
+    if found := match(rf"{_OPEN} (.+)"):
+        return _whole(found) and (_open(found[0], folders) or _suggest(found[0]))
+    if not part and (found := match(r"(?:(?:i (?:want|need)|watch|check|use|get me|give me)(?: my| the| a| an)? )?(.+)")):
+        return _by_name(_bare(found[0]), folders)
     return None
 
 
@@ -271,7 +288,7 @@ def _transfer(verb: str, what: str, where: str, folders: dict[str, Path]) -> Pla
     target = folder / source.name
     if source.is_dir() and (folder == source or source in folder.parents):
         raise ActionError("A folder can't go inside itself.")
-    if verb.casefold() == "move":
+    if verb.casefold() != "copy":
         return _move_plan(source, target, f"Move {source.name} to {folder.name}")
     if source.is_dir():
         raise ActionError("Caret can't copy whole folders yet.")
@@ -378,10 +395,8 @@ def _show(what: str, folders: dict[str, Path]) -> Plan | Question | None:
 
 def _open(what: str, folders: dict[str, Path]) -> Plan | Question | None:
     name = _bare(what)
-    if folder := _known(name, folders):
-        return Plan(f"Open {folder.name}", lambda: _start(str(folder), folder.name), opens=folder.name)
-    if _ADDRESS.fullmatch(name):
-        return _website(name)
+    if job := _by_name(name, folders):
+        return job
     if re.search(r"\.\w{2,5}(?: |$)", name) or "\\" in name:
         source = _locate(what, folders, either=False)
         if isinstance(source, Question):
@@ -389,11 +404,40 @@ def _open(what: str, folders: dict[str, Path]) -> Plan | Question | None:
         if source.suffix.casefold() in _PROGRAMS:
             raise ActionError("Caret doesn't run programs or scripts from your files. Open it yourself if you trust it.")
         return Plan(f"Open {source.name}", lambda: _start(str(source), source.name), f"In {source.parent}", opens=source.stem)
+    return None
+
+
+def _by_name(name: str, folders: dict[str, Path]) -> Plan | None:
+    """A main folder, address, app or site called this."""
+    if folder := _known(name, folders):
+        return Plan(f"Open {folder.name}", lambda: _start(str(folder), folder.name), opens=folder.name)
+    if _ADDRESS.fullmatch(name):
+        return _website(name)
     app = resolve_app(re.sub(r"^(?:the )|(?: app)$", "", name, flags=re.IGNORECASE))
     if app is None or app.name.casefold() != name.casefold():  # "google" is the site, not Google Chrome
         if site := _website(name):
             return site
-    return app and Plan(f"Open {app.name}", lambda: _start(app.target, app.name), opens=app.name)
+    if app:
+        return Plan(f"Open {app.name}", lambda: _start(app.target, app.name), opens=app.name)
+    known = re.sub(r"^microsoft | (?:app|online|web)$", "", name.casefold())
+    if known not in _ONLINE:
+        return None
+    title = known.title() if known != "vs code" else "VS Code"
+    online = _browse(_ONLINE[known], title, "")
+
+    def run() -> Done:
+        online.run()
+        return Done(f"{title} isn't installed, so I opened it on the web.")
+
+    return replace(online, summary=f"Open {title} on the web", run=run)
+
+
+def _suggest(what: str) -> Question | None:
+    """For a misspelt name, or one that several apps share. Longer phrases are left to the language model."""
+    name = _bare(what)
+    if len(name.split()) > 3 or not (near := similar(name, [site.title() for site in (*_SITES, *_ONLINE) if len(site) > 1])):
+        return None
+    return Question(f"I don't know “{name}”. Did you mean one of these?", tuple(near), name)
 
 
 def _website(what: str, browser: str = "") -> Plan | None:
@@ -407,12 +451,48 @@ def _search_site(site: str, words: str, browser: str) -> Plan:
     return _browse(_SEARCHES[site.casefold()] + quote_plus(_bare(words)), _SITES[site.casefold()], browser)
 
 
+def web_search(words: str) -> Plan:
+    """Shows results in the browser for the user to choose from. Caret never reads them, so no page can give it instructions."""
+    return _browse("duckduckgo.com/?q=" + quote_plus(words), "web search", "")
+
+
 def _browse(address: str, name: str, browser: str) -> Plan:
     address = address if "://" in address else f"https://{address}"
     if not browser:
         return Plan(f"Open {name} in your browser", lambda: _start(address, name), address, opens=name)
     name_in = f"{name} in {browser.title()}"
     return Plan(f"Open {name_in}", lambda: _start(_BROWSERS[browser.casefold()], name_in, address), address, opens=name)
+
+
+# Sound and screenshots -------------------------------------------------------
+
+_SOUND = r"(?:it|this|that|the (?:volume|sound|music)|volume|sound)"
+
+
+def _quick(text: str) -> Plan | None:
+    for way, other, words in (
+        ("up", "down", rf"(?:make {_SOUND} )?louder|(?:turn|crank) {_SOUND} up|turn up {_SOUND}|volume up|(?:raise|increase) (?:the )?volume"),
+        ("down", "up", rf"(?:make {_SOUND} )?quieter|turn {_SOUND} down|turn down {_SOUND}|volume down|(?:lower|reduce|decrease) (?:the )?volume"),
+    ):
+        if re.fullmatch(words, text, re.IGNORECASE):
+            return Plan(f"Turn the volume {way}", lambda: _volume(way, other))
+    if re.fullmatch(r"(?:un)?mute(?: (?:it|this|my pc|(?:the )?(?:sound|volume)))?", text, re.IGNORECASE):
+        return Plan("Switch mute on or off", lambda: _press_volume("mute") or Done("Switched mute on or off."))
+    if re.fullmatch(r"(?:(?:take|grab|get|make) )?(?:a |the )?(?:screen ?shot|screen ?grab|snip)(?: of (?:this|the screen|my screen))?|screen ?shot this", text, re.IGNORECASE):
+        return Plan("Take a screenshot", lambda: _start("ms-screenclip:", "the screenshot tool") and Done("Drag over the part of the screen you want. It's copied when you let go."), finishes=False)
+    return None
+
+
+def _volume(way: str, other: str) -> Done:
+    _press_volume(way)
+    return Done(f"Turned the volume {way} by about 10%.", lambda: _press_volume(other))
+
+
+def _press_volume(key: str) -> None:
+    code = {"mute": 0xAD, "down": 0xAE, "up": 0xAF}[key]
+    for _ in range(1 if key == "mute" else 5):  # Windows moves the volume 2% per press
+        ctypes.windll.user32.keybd_event(code, 0, 0, None)
+        ctypes.windll.user32.keybd_event(code, 0, 2, None)
 
 
 # Settings --------------------------------------------------------------------
@@ -458,14 +538,15 @@ def plan_with_model(model, request: str) -> Plan | None:
     options = [DARK, LIGHT, *PAGES, OTHER]
     odds = model.ask({"request": request}, "Which Windows setting is this request about? Choose something else if it is not clearly about one of these settings.", options)
     best = max(range(len(odds)), key=odds.__getitem__)
-    if options[best] == OTHER or odds[best] < 0.5:  # measured with benchmarks/settings_words.py
+    if options[best] == OTHER or odds[best] < 0.5:  # these limits come from benchmarks/settings.py
         return None
+    guess = "This is Caret's best guess at what you mean." if odds[best] < 0.9 else ""
     if options[best] not in (DARK, LIGHT):
-        return _page(options[best])
+        return replace(_page(options[best]), approve=guess)
     # Opening a page is harmless, but this changes something, so leave "don't" and two-part requests alone.
     if re.search(r"\b(?:and|then|not|never|without)\b|n['’]t\b|;", request, re.IGNORECASE):
         return None
-    return _theme(options[best] == DARK)
+    return replace(_theme(options[best] == DARK), approve=guess)
 
 
 def _page(name: str, finishes: bool = False) -> Plan:

@@ -48,7 +48,7 @@ def test_find_skips_image_parts_and_split_files(monkeypatch):
     names = ["m-Q8_0.gguf", "mmproj-m.gguf", "m-Q4_K_M.gguf", "m-00001-of-00002.gguf", "run_me.py"]
     info = {"id": "a/b", "sha": "r1", "tags": ["license:mit"], "siblings": [{"rfilename": name, "size": 5, "lfs": {"sha256": "x"}} for name in names]}
     monkeypatch.setattr(models.urllib.request, "urlopen", lambda *a, **k: Reply(json.dumps(info).encode()))
-    found = models.find("a/b")
+    found = models.preview("a/b", "write").sources
     assert [source.file for source in found] == ["m-Q4_K_M.gguf", "m-Q8_0.gguf"]
     assert found[0].revision == "r1" and found[0].license == "mit"
 
@@ -58,7 +58,7 @@ def test_missing_model_has_a_clear_message(monkeypatch):
         raise urllib.error.HTTPError("", 404, "", {}, None)
     monkeypatch.setattr(models.urllib.request, "urlopen", missing)
     with pytest.raises(ModelError, match="no public model"):
-        models.find("a/b")
+        models.preview("a/b", "write")
 
 
 def test_download_resumes_and_checks_the_fingerprint(monkeypatch):
@@ -159,3 +159,14 @@ def test_step_check_counts_good_and_bad_answers(monkeypatch):
     monkeypatch.setattr(model, "write", lambda *a: json.dumps({"steps": next(answers)}))
     report = models.check_steps(model)
     assert (report.right, report.total, report.good) == (3, 4, True)
+
+
+@pytest.mark.parametrize("job, tags, chat, works, warns", [
+    ("decide", ["system-one"], "<|im_start|>", True, False), ("decide", [], "<|im_start|>", True, True), ("decide", [], "<start_of_turn>", False, False),
+    ("write", [], "<start_of_turn>", True, False), ("write", [], "", False, False), ("write", ["decision-model"], "<|im_start|>", True, True),
+])
+def test_preview_says_whether_a_model_suits_the_job(monkeypatch, job, tags, chat, works, warns):
+    info = {"id": "a/b", "sha": "r", "tags": tags, "gguf": {"chat_template": chat, "total": 7}, "siblings": [{"rfilename": "m-Q4_K_M.gguf", "size": 5, "lfs": {"sha256": "x"}}]}
+    monkeypatch.setattr(models.urllib.request, "urlopen", lambda *a, **k: Reply(json.dumps(info).encode()))
+    found = models.preview("a/b", job)
+    assert (not found.problem, bool(found.advice)) == (works, warns) and found.parameters == 7

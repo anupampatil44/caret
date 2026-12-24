@@ -96,6 +96,6 @@ function askCard(app, clock) {
       h("div", { class: "pill-text" }, h("div", { class: "pill-title", id: "ask-title" }, title), h("div", { class: "pill-detail" }, "Caret waits until you choose.")), clock),
     facts.length > 0 && h("dl", { class: "facts", id: "ask-facts" }, facts.map(([name, value]) => [h("dt", null, name), h("dd", null, value)])),
     h("div", { class: answers.length > 2 ? "ask-foot is-list" : "ask-foot" },
-      button("Don't allow", { onClick: () => app.api.answer("no"), focusKey: "deny" }),
+      button("No", { onClick: () => app.api.answer("no"), focusKey: "deny" }),
       answers.map(([value, label], index) => button(label, { kind: index === 0 && answers.length < 3 ? "primary" : "secondary", onClick: () => app.api.answer(value), focusKey: `answer-${index}` }))));
 }

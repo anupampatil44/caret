@@ -43,16 +43,28 @@ def find_gpu(model_size: int = 0) -> tuple[str, str] | None:
     Graphics built into the processor are skipped: on the test PC they took 8.6 s per decision,
     against 5.8 s on the processor itself.
     """
-    needed = model_size * 1.1 / 2**20 + 800  # MiB, with room for the conversation
+    return next(((device, name) for device, name, _, free in _cards() if free >= _needed(model_size)), None)
+
+
+def fits(model_size: int) -> str:
+    """The graphics card that could hold this model when nothing else is using it, or nothing."""
+    return next((name for _, name, total, _ in _cards() if total * 0.9 >= _needed(model_size)), "")
+
+
+def _needed(model_size: int) -> float:
+    return model_size * 1.1 / 2**20 + 800  # MiB, with room for the conversation
+
+
+def _cards() -> list[tuple[str, str, int, int]]:
+    """Separate graphics cards: llama.cpp's id, the name, and total and free memory in MiB."""
     try:
         listing = subprocess.run([str(SERVER), "--list-devices"], capture_output=True, text=True, timeout=30,
                                  creationflags=subprocess.CREATE_NO_WINDOW).stdout
     except (OSError, subprocess.TimeoutExpired):
-        return None
-    for device, name, free in re.findall(r"^\s*(\w+\d+): (.+) \(\d+ MiB, (\d+) MiB free\)", listing, re.MULTILINE):
-        if re.search(r"NVIDIA|Radeon (RX|Pro)|Intel\(R\) Arc\(TM\) [AB]\d", name, re.IGNORECASE) and int(free) >= needed:
-            return device, name
-    return None
+        return []
+    found = re.findall(r"^\s*(\w+\d+): (.+) \((\d+) MiB, (\d+) MiB free\)", listing, re.MULTILINE)
+    return [(device, name, int(total), int(free)) for device, name, total, free in found
+            if re.search(r"NVIDIA|Radeon (RX|Pro)|Intel\(R\) Arc\(TM\) [AB]\d", name, re.IGNORECASE)]
 
 
 def letters_prompt(state: dict, question: str, options: Sequence[str]) -> str:
