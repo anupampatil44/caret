@@ -1,10 +1,10 @@
-**Type what you want done on your Windows PC, and it does it.** It runs on small AI models on your own machine, with no account, API key or subscription.
+**Type what you want done on your Windows PC, and two small local AI models get it done.** A language model works out the steps, and a decision model picks what to click. It all runs on your own machine, with no account, API key or subscription.
 
 I vibe-coded this for fun, as a proof of concept, after seeing OpenAI's Skydive and not wanting to pay for it. I don't know how actively I'll work on it, so feel free to fork it and run with the idea.
 
-![Asked to open Paint and draw a duck, Caret opens Paint and draws one](https://raw.githubusercontent.com/anupampatil44/computer_use_model_playground/v1.0.0/docs/images/duck.gif)
+![Asked for a colour like a carrot and a snowman in a car, Caret opens Paint, picks orange and draws one](https://raw.githubusercontent.com/anupampatil44/computer_use_model_playground/v1.0.0/docs/images/snowman.gif)
 
-<sub>A real run, sped up. The pointer was added afterwards.</sub>
+<sub>A real run using both models, sped up. The pointer was added afterwards.</sub>
 
 ## Install
 
@@ -42,6 +42,6 @@ A small language model turns loose words into steps. A separate decision model p
 - **One thing goes online by itself.** When you name something Caret doesn't know, it sends that name to Parallel's search service. You can turn this off during setup, or switch to Google in Settings.
 - **English only.** It recognizes risky buttons by their English names.
 - **Only NVIDIA graphics cards have been tested.** AMD and Intel cards should work, and Caret uses the processor if they don't.
-- **Drawing in Paint is an experiment.** It knows 18 pictures. Anything else comes out abstract.
+- **Drawing in Paint is an experiment.** It knows 18 pictures. Anything else is made up by the language model, and usually comes out abstract.
 
 [Guide](https://github.com/anupampatil44/computer_use_model_playground/blob/v1.0.0/README.md) · [Privacy and safety](https://github.com/anupampatil44/computer_use_model_playground/blob/v1.0.0/docs/privacy-and-safety.md) · [Results](https://github.com/anupampatil44/computer_use_model_playground/blob/v1.0.0/docs/models-and-benchmarks.md) · [Help](https://github.com/anupampatil44/computer_use_model_playground/blob/v1.0.0/docs/faq.md)

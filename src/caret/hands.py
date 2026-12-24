@@ -75,6 +75,16 @@ def click(window: Window, control: Control) -> None:
     auto.Click(x, y, waitTime=0)
 
 
+def slide(control: Control, value: float) -> float | None:
+    """Moves a slider and returns where it was, or None when it can't be moved."""
+    try:
+        pattern = _current(control).GetPattern(auto.PatternId.RangeValuePattern)
+        before = pattern.Value
+        return before if pattern.SetValue(value, waitTime=0) else None
+    except Exception:  # the app said no
+        return None
+
+
 def fill(window: Window, control: Control, text: str) -> None:
     """Replace what is in a field, or add to the end of a document.
 

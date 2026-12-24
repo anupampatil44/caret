@@ -33,7 +33,7 @@ class Page:
         address = (app.WEB / "index.html").as_uri()
         with ThreadPoolExecutor(1) as other:  # after the start, pywebview only makes windows for threads other than the main one
             self.window = other.submit(webview.create_window, "Caret test", f"{address}#{view}", js_api=api, x=-32000, y=-32000, hidden=True, focus=False).result()
-        self.wait("App.state")
+        self.wait("App.state", 60)  # a busy build machine can take a while to start a page
         self.cdp("Emulation.setFocusEmulationEnabled", enabled=True)
 
     def js(self, script: str):
@@ -96,12 +96,13 @@ def windows():
     from webview.platforms import winforms
     winforms.signal = SimpleNamespace(signal=lambda *_: None, SIGINT=2)
     started = threading.Event()
-    keep = webview.create_window("Caret tests", html="", x=-32000, y=-32000, hidden=True, focus=False)
+    webview.create_window("Caret tests", html="", x=-32000, y=-32000, hidden=True, focus=False)
     thread = threading.Thread(target=lambda: webview.start(started.set), name="MainThread", daemon=True)
     thread.start()
     assert started.wait(60)
     yield
-    keep.destroy()
+    for window in list(webview.windows):  # also one whose page never loaded, or Python waits for it forever
+        window.destroy()
     thread.join(10)
 
 

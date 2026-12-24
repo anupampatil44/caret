@@ -4,8 +4,9 @@
 
 # Caret
 
-**Type what you want done on your Windows PC, and it does it.**<br>
-Runs on small AI models on your own machine. No account, API key or subscription.
+**Type what you want done on your Windows PC, and two small local AI models get it done.**<br>
+A language model works out the steps. A decision model picks what to click. Plain Python keeps them both in line.<br>
+It all runs on your own machine, with no account, API key or subscription.
 
 [![Build](https://github.com/anupampatil44/computer_use_model_playground/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/anupampatil44/computer_use_model_playground/actions/workflows/build.yml)
 [![Latest release](https://img.shields.io/github/v/release/anupampatil44/computer_use_model_playground?color=0b6b63)](https://github.com/anupampatil44/computer_use_model_playground/releases/latest)
@@ -17,9 +18,9 @@ Runs on small AI models on your own machine. No account, API key or subscription
 
 [Why?](#why-does-this-exist) · [Quick start](#quick-start) · [What to say](#things-to-say) · [How it works](#how-it-works) · [Privacy](#what-leaves-your-pc) · [Results](#how-well-it-works) · [FAQ](docs/faq.md)
 
-<img src="docs/images/duck.gif" width="830" alt="Someone types “open paint and draw a duck :)” into Caret's bar. Paint opens, and the pointer draws a duck on some water, line by line. A small card then says “Opened Paint. Drew a duck.”">
+<img src="docs/images/snowman.gif" width="830" alt="Someone types “open paint, pick a colour like a carrot and draw a snowman in a car” into Caret's bar. Paint opens, orange is selected, and the pointer draws a snowman sitting in a car, line by line. A small card then says “Used Orange. Drew a snowman in a car. I made this one up, so it may look rough.”">
 
-<sub>A real run, sped up. It took 12 seconds, and Paint was already allowed. The pointer was added afterwards because the recording left it out.<br>No AI was used for this one. A duck is one of 18 pictures Caret knows by heart.</sub>
+<sub>The language model split this into three steps and worked out the drawing. The decision model went through about 80 buttons and decided a carrot is orange.<br>A real 39-second run, sped up, with the models already loaded and Paint already allowed. The pointer was added afterwards. Most of its made-up drawings are worse than this.</sub>
 
 </div>
 
@@ -67,7 +68,7 @@ You need 64-bit Windows 10 (version 1809 or newer) or Windows 11, and about 7 GB
 | **Web** | `open my email in chrome`<br>`search youtube for lofi beats` |
 | **Windows** | `turn on dark mode`<br>`make it louder`<br>`check for updates` |
 | **Inside an app** | `click Archive`<br>`type "see you at noon" in the message field` |
-| **In Paint** | `draw a duck`<br>`draw a house` |
+| **In Paint** | `draw a duck`<br>`draw a snowman in a car` |
 | **In your own words** | `the wifi keeps dropping`<br>`jot down buy milk` |
 | **Things to remember** | `remember that my email is Gmail in Chrome`<br>`forget my email` |
 

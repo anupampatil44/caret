@@ -798,8 +798,15 @@ class Task:
         area, lines = self._paper(window, shapes)
         if pencil := next((control for control in controls if control.id == "PencilTool"), None):
             hands.click(window, pencil)
+            time.sleep(0.3)  # each tool has its own size
+        size = next((control for control in self._read(window) if pencil and control.kind == "Slider" and control.name == "Size"), None)
+        thin = hands.slide(size, 4) if size else None  # 5 pixels wide. The usual 1 is hard to see
         self.doing(f"Drawing {subject}. Please leave the mouse still.")
-        hands.draw(window, lines, self._check)
+        try:
+            hands.draw(window, lines, self._check)
+        finally:
+            if thin is not None:
+                hands.slide(size, thin)
         time.sleep(0.3)
         if screen.one_colour(area):
             raise CannotDo("I moved the pen, but nothing appeared in Paint. Pick the pencil, then ask again.")

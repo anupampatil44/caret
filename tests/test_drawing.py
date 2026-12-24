@@ -135,6 +135,21 @@ def test_drawing_a_duck(paint):
     assert all(100 <= x < 700 and 200 <= y < 600 for x, y in points(paint[0]))
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_the_pencil_is_thicker_only_while_drawing(paint, monkeypatch, fails):
+    sizes = [0.0]
+    monkeypatch.setattr(agent.screen, "read_controls", lambda window: [Control("Button", "Pencil", id="PencilTool"), Control("Slider", "Size"), Control("Slider", "Opacity")])
+    monkeypatch.setattr(agent.hands, "slide", lambda control, value: control.name == "Size" and (sizes.append(value), sizes[-2])[1])
+
+    def draw(window, lines, check):
+        assert sizes == [0.0, 4]
+        if fails:
+            raise hands.HandsError("You moved the mouse, so Caret stopped drawing.")
+        paint.append(lines)
+    monkeypatch.setattr(agent.hands, "draw", draw)
+    assert ask_for("draw a duck").status == ("failed" if fails else "done") and sizes == [0.0, 4, 0.0]
+
+
 def test_never_over_existing_work(paint, monkeypatch):
     monkeypatch.setattr(agent.screen, "one_colour", lambda area: False)
     assert "empty picture" in ask_for("draw a duck").message
