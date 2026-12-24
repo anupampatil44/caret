@@ -131,27 +131,35 @@ function permissionsPage(app) {
 
 function modelsPage(app) {
   const { state } = app;
+  return [
+    pageHead("Models", "Caret uses two models, and you can change both. They always run on this PC."),
+    jobNotice(app),
+    state.checked && !state.job && (state.checked.good
+      ? notice("private", "check", `Now using ${state.checked.name}`, `It got ${state.checked.right} of ${state.checked.total} quick questions right, ${state.checked.seconds} s each. That only shows it works, not that it's as good as the recommended model.`)
+      : notice("warn", "alert", `${state.checked.name} did badly`, `It got ${state.checked.right} of ${state.checked.total} quick questions right, so Caret kept your current model.`, button("Use it anyway", { onClick: () => app.api.keep_model() }))),
+    modelGroup(app, "decide", "Decision model", "Chooses what to click. Use a System One model."),
+    modelGroup(app, "write", "Language model", "Splits bigger requests into steps. Use any chat model."),
+    group("Speed", row("Use the graphics card", state.card ? `${state.card}. Caret switches to the processor by itself when the card is full or fails.` : "No separate graphics card with enough free memory, so Caret uses the processor.",
+      toggle("Use the graphics card", state.settings.gpu, (value) => app.setting("gpu", value), "gpu"))),
+  ];
+}
+
+function modelGroup(app, job, title, detail) {
+  const { state } = app;
   const about = {
     recommended: "Recommended. Best results in our tests.",
     smaller: "Smaller and faster, but makes more mistakes. Useful on a PC without a graphics card.",
     added: "Added by you.",
   };
-  const name = h("input", { type: "text", class: "text", placeholder: "owner/name or a huggingface.co link", "aria-label": "Hugging Face model", "data-key": "model-name", spellcheck: "false",
-    onkeydown: (event) => { if (event.key === "Enter" && name.value.trim()) app.api.add_model(name.value); } });
-  return [
-    pageHead("Models", "Choose the System One model that decides each click. A second model, Qwen3.5 2B, splits bigger requests into steps."),
-    jobNotice(app),
-    state.checked && !state.job && (state.checked.good
-      ? notice("private", "check", `Now using ${state.checked.name}`, `It got ${state.checked.right} of ${state.checked.total} quick questions right, ${state.checked.seconds} s each. That only shows it works, not that it's as good as the recommended model.`)
-      : notice("warn", "alert", `${state.checked.name} did badly`, `It got ${state.checked.right} of ${state.checked.total} quick questions right, so Caret kept your current model.`, button("Use it anyway", { onClick: () => app.api.keep_model("") }))),
-    group("Decision model", ...state.models.map((model) => row(model.name, `${about[model.kind]} ${(model.size / 1e9).toFixed(1)} GB, licence: ${model.license}.`,
-      h("div", { class: "row-buttons" }, model.kind === "added" && button("Remove", { kind: "danger", onClick: () => app.api.remove_model(model.id), disabled: !!state.job }),
+  const add = () => { if (name.value.trim() && !state.job) app.api.add_model(name.value, job); };
+  const name = h("input", { type: "text", class: "text", placeholder: "Add from Hugging Face: owner/name or a link", "aria-label": `Add a ${title.toLowerCase()} from Hugging Face`, "data-key": `add-${job}`, spellcheck: "false",
+    onkeydown: (event) => { if (event.key === "Enter") add(); } });
+  return group(title, h("p", { class: "group-note" }, detail),
+    ...state.models.filter((model) => model.job === job).map((model) => row(model.name, `${about[model.kind]} ${(model.size / 1e9).toFixed(1)} GB, licence: ${model.license}.`,
+      h("div", { class: "row-buttons" }, model.kind === "added" && button("Remove", { kind: "danger", onClick: () => app.api.remove_model(model.id, job), disabled: !!state.job }),
         model.used ? h("span", { class: "status status-done" }, icon("check", 14), "In use")
-          : button(model.here ? "Use" : "Download", { onClick: () => app.api.use_model(model.id), disabled: !!state.job, focusKey: `use-${model.id}` }))))),
-    group("Add another from Hugging Face", h("div", { class: "row" }, name, button("Add", { kind: "primary", iconName: "download", onClick: () => name.value.trim() && app.api.add_model(name.value), disabled: !!state.job }))),
-    group("Speed", row("Use the graphics card", state.card ? `${state.card}. Caret switches to the processor by itself when the card is full or fails.` : "No separate graphics card with enough free memory, so Caret uses the processor.",
-      toggle("Use the graphics card", state.settings.gpu, (value) => app.setting("gpu", value), "gpu"))),
-  ];
+          : button(model.here ? "Use" : "Download", { onClick: () => app.api.use_model(model.id, job), disabled: !!state.job, focusKey: `use-${job}-${model.id}` })))),
+    h("div", { class: "row" }, name, button("Add", { iconName: "download", onClick: add, disabled: !!state.job })));
 }
 
 function jobNotice(app) {

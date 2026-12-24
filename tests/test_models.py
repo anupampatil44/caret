@@ -134,3 +134,28 @@ def test_unusable_answers_are_reported(monkeypatch):
     with pytest.raises(ModelError):
         model.yes({}, ("q", "yes", "no"))
     assert runtime.LETTERS[0] == "A"
+
+
+def test_each_job_has_its_own_model(monkeypatch):
+    source = Source("a/chat", "r", "m.gguf", 3, "abc")
+    source.path.parent.mkdir(parents=True)
+    source.path.write_bytes(gguf(tokenizer__chat_template="[INST]"))
+    models.use(source, "write")
+    assert models.chosen("write") == source and models.chosen() == RECOMMENDED and models.added() == []
+    assert models.load(source, job="write").model == source.path  # any chat format will do for writing
+    with pytest.raises(ModelError):
+        models.load(source, job="decide")
+    models.use(source, "decide")
+    models.remove(source, "write")
+    assert models.chosen("write") == models.PLANNER and source.path.exists()
+    models.remove(source, "decide")
+    assert not source.path.exists()
+
+
+def test_step_check_counts_good_and_bad_answers(monkeypatch):
+    answers = iter([["delete notes.txt"], ["turn on dark mode", "open Spotify"], ["open Calculator"], ["copy budget.xlsx to Desktop", "delete old.xlsx"]])
+    model = LocalModel(models.FOLDER / "m.gguf")
+    monkeypatch.setattr(model, "start", lambda: None)
+    monkeypatch.setattr(model, "write", lambda *a: json.dumps({"steps": next(answers)}))
+    report = models.check_steps(model)
+    assert (report.right, report.total, report.good) == (3, 4, True)

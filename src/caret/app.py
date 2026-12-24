@@ -76,10 +76,9 @@ class Api:
         return card[1] if card else ""
 
     def _models(self) -> list[dict]:
-        used = models.chosen()
-        return [{"id": source.sha256, "name": source.repo, "file": source.file, "size": source.size, "license": source.license, "used": source == used,
-                 "kind": "recommended" if source == models.RECOMMENDED else "smaller" if source == models.SMALLER else "added", "here": source.path.is_file()}
-                for source in [models.RECOMMENDED, models.SMALLER, *models.added()]]
+        return [{"id": source.sha256, "job": job, "name": source.repo, "file": source.file, "size": source.size, "license": source.license, "used": source == models.chosen(job),
+                 "kind": "recommended" if source == models.DEFAULT[job] else "smaller" if source == models.SMALLER else "added", "here": source.path.is_file()}
+                for job in models.DEFAULT for source in models.choices(job)]
 
     # Tasks -------------------------------------------------------------------
 
@@ -229,45 +228,45 @@ class Api:
             self._push(installed=True, card=self._card(), models=self._models())
         self._job(work)
 
-    def add_model(self, name: str) -> None:
+    def add_model(self, name: str, job: str) -> None:
         def work():
             self._push(job={"title": "Looking on Hugging Face"})
-            self._try_model(models.find(str(name))[0])
+            self._try_model(models.find(str(name))[0], job)
         self._job(work)
 
-    def use_model(self, model: str) -> None:
-        self._job(lambda: self._try_model(self._source(model)))
+    def use_model(self, model: str, job: str) -> None:
+        self._job(lambda: self._try_model(self._source(model, job), job))
 
-    def keep_model(self, model: str) -> None:
+    def keep_model(self) -> None:
         """Use a model that did badly in the quick check, because the user said so."""
         def work():
-            models.use(self._offered)
+            models.use(*self._offered)
             self._push(models=self._models())
         self._job(work)
 
-    def remove_model(self, model: str) -> None:
+    def remove_model(self, model: str, job: str) -> None:
         def work():
-            source = self._source(model)
+            source = self._source(model, job)
             self._worker.submit(self._engine.close).result()
-            models.remove(source)
+            models.remove(source, job)
             self._push(models=self._models())
         self._job(work)
 
-    def _source(self, model: str) -> models.Source:
-        return next(source for source in [models.RECOMMENDED, models.SMALLER, *models.added()] if source.sha256 == model)
+    def _source(self, model: str, job: str) -> models.Source:
+        return next(source for source in models.choices(job) if source.sha256 == model)
 
-    def _try_model(self, source: models.Source) -> None:
+    def _try_model(self, source: models.Source, job: str) -> None:
         models.download(source, self._progress(source.repo))
         self._push(job={"title": f"Checking {source.repo}"})
 
         def test() -> models.Report:
             self._engine.close()  # make room
-            with models.load(source, self._engine.device) as model:
-                return models.check(model)
+            with models.load(source, self._engine.device, job) as model:
+                return models.check(model) if job == "decide" else models.check_steps(model)
         report = self._worker.submit(test).result()
-        self._offered = source
+        self._offered = (source, job)
         if report.good:
-            models.use(source)
+            models.use(source, job)
         self._push(models=self._models(), checked={"name": source.repo, "right": report.right, "total": report.total, "seconds": round(report.seconds, 2), "good": report.good})
 
     def _job(self, work) -> None:
@@ -318,7 +317,7 @@ class Api:
         for window in (self._float, self._main):
             window.destroy()
 
-    _height, _shape, _shown, _offered = 330, "bar", False, models.RECOMMENDED
+    _height, _shape, _shown, _offered = 330, "bar", False, (models.RECOMMENDED, "decide")
 
     def _handle(self) -> int:
         return int(self._float.native.Handle.ToInt64())

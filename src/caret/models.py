@@ -1,4 +1,4 @@
-"""The models Caret uses: a decision model you can change, and a language model that plans steps.
+"""The two models Caret uses: one decides each click, one splits bigger requests into steps. You can change both.
 
 Only .gguf model files are downloaded. Nothing in a repository is ever run.
 """
@@ -22,6 +22,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from caret.picker import CLEAR, NEXT, PRESENT
+from caret.planner import split
 from caret.runtime import BUILD, HOME, SERVER, LocalModel, ModelError
 
 FOLDER = HOME / "models"
@@ -54,6 +55,7 @@ SMALLER = Source("mradermacher/OneJev1.6-0.8B-GGUF", "6d88aee6cb19c7999924063be5
 PLANNER = Source("unsloth/Qwen3.5-2B-GGUF", "f6d5376be1edb4d416d56da11e5397a961aca8ae", "Qwen3.5-2B-Q4_K_M.gguf",
                  1280835840, "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223", "apache-2.0")
 BUILT_IN = (RECOMMENDED, SMALLER, PLANNER)
+DEFAULT = {"decide": RECOMMENDED, "write": PLANNER}  # the job each model does
 # This build has the processor and graphics card versions in one download.
 ENGINE = (f"https://github.com/ggml-org/llama.cpp/releases/download/{BUILD}/llama-{BUILD}-bin-win-vulkan-x64.zip",
           31161472, "4e82d3af94b8f50085916fd837c54f2e1b9f5d15a3aba3fceeaec718d0e2d6ae")
@@ -166,12 +168,12 @@ def fingerprint(path: Path) -> str:
 
 
 def installed() -> bool:
-    return SERVER.is_file() and chosen().path.is_file() and PLANNER.path.is_file()
+    return SERVER.is_file() and all(chosen(job).path.is_file() for job in DEFAULT)
 
 
 def install(progress: Callable[[int, int], None] = lambda done, size: None) -> None:
     """Everything the first run needs, as one download with one progress bar."""
-    parts = [source for source in (chosen(), PLANNER) if not source.path.is_file()]
+    parts = [source for source in map(chosen, DEFAULT) if not source.path.is_file()]
     total, before = sum(source.size for source in parts) + (0 if SERVER.is_file() else ENGINE[1]), 0
     if not SERVER.is_file():
         archive = _fetch(ENGINE[0], HOME / "runtime" / "engine.zip", *ENGINE[1:], lambda done, _: progress(done, total))
@@ -254,6 +256,26 @@ _CHECKS = [
     (PRESENT, {"task": "Print this note", "window": "Notes", "done so far": _NOTHING_YET, "controls on this screen": ['MenuItem "Open"', 'MenuItem "Print"']}, None, True),
 ]
 
+_STEP_CHECKS = [
+    ("delete notes.txt", ["notes.txt"]),
+    ("turn on dark mode then open Spotify", ["dark mode", "spotify"]),
+    ("open Calculator and work out 45 times 12", ["calculator", "45"]),
+    ("copy budget.xlsx to the desktop, then delete old.xlsx", ["budget.xlsx", "old.xlsx"]),
+]
+
+
+def check_steps(model: LocalModel) -> Report:
+    """Four easy requests to split. Like `check`, it only catches models that don't work."""
+    model.start()
+    right, started = 0, time.perf_counter()
+    for request, wanted in _STEP_CHECKS:
+        try:
+            steps = split(model, request)
+        except ModelError:
+            continue
+        right += len(steps) == len(wanted) and all(word in step.casefold() for word, step in zip(wanted, steps))
+    return Report(right, len(_STEP_CHECKS), (time.perf_counter() - started) / len(_STEP_CHECKS))
+
 
 def check(model: LocalModel) -> Report:
     """Six easy decisions with known answers. It catches models that don't work, not ones that are only average:
@@ -283,18 +305,19 @@ class Engine:
         self._used = time.monotonic()
 
     def decide(self) -> LocalModel:
-        return self._ready("decide", chosen())
+        return self._ready("decide")
 
     def write(self) -> LocalModel:
-        return self._ready("write", PLANNER)
+        return self._ready("write")
 
-    def _ready(self, job: str, source: Source) -> LocalModel:
+    def _ready(self, job: str) -> LocalModel:
+        source = chosen(job)
         self._used = time.monotonic()
         model = self._running.get(job)
         if model is None or model.model != source.path:
             if model is not None:
                 model.close()
-            model = self._running[job] = load(source, self.device)
+            model = self._running[job] = load(source, self.device, job)
         model.start()
         return model
 
@@ -311,48 +334,62 @@ class Engine:
         self._running.clear()
 
 
-def added() -> list[Source]:
-    return [source for source in _read()["added"] if source.path.is_file()]
+def added(job: str = "decide") -> list[Source]:
+    return [source for source in _read()[job]["added"] if source.path.is_file()]
 
 
-def chosen() -> Source:
+def choices(job: str = "decide") -> list[Source]:
+    return [DEFAULT[job], *([SMALLER] if job == "decide" else []), *added(job)]
+
+
+def chosen(job: str = "decide") -> Source:
     """The model to use. Falls back to the recommended one if the chosen file has gone."""
+    wanted = _read()[job]["use"]
+    return next((source for source in choices(job)[1:] if source.sha256 == wanted and source.path.is_file()), DEFAULT[job])
+
+
+def use(source: Source, job: str = "decide") -> None:
     state = _read()
-    return next((source for source in [SMALLER, *state["added"]] if source.sha256 == state["use"] and source.path.is_file()), RECOMMENDED)
+    others = [item for item in state[job]["added"] if item != source]
+    state[job] = {"added": others if source in BUILT_IN else [*others, source], "use": source.sha256}
+    _write(state)
 
 
-def use(source: Source) -> None:
-    others = [item for item in _read()["added"] if item != source]
-    _write(others if source in BUILT_IN else [*others, source], source.sha256)
-
-
-def remove(source: Source) -> None:
-    if source == RECOMMENDED:
+def remove(source: Source, job: str = "decide") -> None:
+    if source in BUILT_IN:
         raise ModelError("The recommended model stays, so Caret always has one that works.")
     state = _read()
-    source.path.unlink(missing_ok=True)
-    _write([item for item in state["added"] if item != source], RECOMMENDED.sha256 if state["use"] == source.sha256 else state["use"])
+    state[job]["added"] = [item for item in state[job]["added"] if item != source]
+    if state[job]["use"] == source.sha256:
+        state[job]["use"] = DEFAULT[job].sha256
+    if not any(source in kept["added"] for kept in state.values()):  # the other job may use the same file
+        source.path.unlink(missing_ok=True)
+    _write(state)
 
 
-def load(source: Source | None = None, device: str | None = "auto") -> LocalModel:
-    source = source or chosen()
+def load(source: Source | None = None, device: str | None = "auto", job: str = "decide") -> LocalModel:
+    source = source or chosen(job)
     if not source.path.is_file():
         raise ModelError("Caret's model isn't on this PC yet. Open Caret to download it.")
-    return LocalModel(source.path, interface(source.path), device)
+    if job == "decide":
+        return LocalModel(source.path, interface(source.path), device)
+    if not read_facts(source.path).get("tokenizer.chat_template"):
+        raise ModelError("That model can't follow instructions. Pick a chat model, usually with Instruct or it in its name.")
+    return LocalModel(source.path, device=device)
 
 
-def _read() -> dict:
+def _read() -> dict[str, dict]:
     try:
         saved = json.loads(CHOSEN.read_text(encoding="utf-8"))
-        return {"added": [Source(**item) for item in saved["added"]], "use": str(saved["use"])}
+        return {job: {"added": [Source(**item) for item in saved[job]["added"]], "use": str(saved[job]["use"])} for job in DEFAULT}
     except (OSError, ValueError, KeyError, TypeError):
-        return {"added": [], "use": RECOMMENDED.sha256}
+        return {job: {"added": [], "use": source.sha256} for job, source in DEFAULT.items()}
 
 
-def _write(items: list[Source], use_sha: str) -> None:
+def _write(state: dict[str, dict]) -> None:
     CHOSEN.parent.mkdir(parents=True, exist_ok=True)
     temporary = CHOSEN.with_suffix(".tmp")
-    temporary.write_text(json.dumps({"added": [asdict(item) for item in items], "use": use_sha}, indent=2), encoding="utf-8")
+    temporary.write_text(json.dumps({job: {"added": [asdict(item) for item in kept["added"]], "use": kept["use"]} for job, kept in state.items()}, indent=2), encoding="utf-8")
     os.replace(temporary, CHOSEN)
 
 
