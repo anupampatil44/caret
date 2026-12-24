@@ -140,6 +140,7 @@ select { min-height: 32px; padding: 0 8px; background: var(--surface); border: 1
 .ask-input::placeholder { color: var(--muted); opacity: 1; }
 .ask-type .icon-btn { width: 36px; height: 36px; color: var(--on-accent); background: var(--accent); }
 .ask-type .icon-btn:hover { background: var(--accent-hover); }
+html:not(.has-keys) .with-keys, .has-keys .without-keys { display: none; }
 .ask-keys { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); }
 .pill-more { padding: 10px 15px 12px; border-top: 1px solid var(--line); }
 .pill-steps li { display: flex; align-items: center; gap: 9px; padding: 4px 0; color: var(--muted); }

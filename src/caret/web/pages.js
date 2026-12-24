@@ -165,13 +165,18 @@ function superGroup(app) {
   control.firstChild.disabled = busy;
   return h("div", { class: "super" }, group("At your own risk",
     row("Super user mode", busy ? "You can turn this on when the current task has finished." : "Caret goes ahead without asking for permission. It stays on until you turn it off.", control),
-    confirmSuper && !settings.super_user && !busy && h("div", { class: "super-confirm", role: "alertdialog", "aria-labelledby": "super-title", "aria-describedby": "super-text" },
-      h("h3", { id: "super-title" }, "Turn on super user mode?"),
-      h("div", { id: "super-text" }, h("p", null, "Caret will do these without asking you:"),
+    confirmSuper && !settings.super_user && !busy && confirmBox("super", "Turn on super user mode?", "Turn on",
+      [h("p", null, "Caret will do these without asking you:"),
         h("ul", null, ["Use any app you haven't set to Never.", "Delete, send, buy, submit, install and sign in.", "Change files and settings based on its best guess at what you meant.", "Look up names online, unless web help is off."].map((text) => h("li", null, text))),
-        h("p", null, "Caret can misunderstand you or press the wrong button. A sent message, a payment or something deleted inside an app may be impossible to undo. You use this at your own risk.")),
-      h("div", { class: "super-actions" }, button("Cancel", { onClick: () => app.set({ confirmSuper: false }), focusKey: "super-cancel" }),
-        button("Turn on", { kind: "super", onClick: () => { app.set({ confirmSuper: false }); app.api.set_super_user(true); }, focusKey: "super-on" })))));
+        h("p", null, "Caret can misunderstand you or press the wrong button. A sent message, a payment or something deleted inside an app may be impossible to undo. You use this at your own risk.")],
+      () => app.set({ confirmSuper: false }), () => { app.set({ confirmSuper: false }); app.api.set_super_user(true); })));
+}
+
+// One question before something that can't be taken back. The caller puts the keyboard on Cancel.
+function confirmBox(key, title, yes, text, cancel, confirm) {
+  return h("div", { class: "super-confirm", role: "alertdialog", "aria-labelledby": `${key}-title`, "aria-describedby": `${key}-text` },
+    h("h3", { id: `${key}-title` }, title), h("div", { id: `${key}-text` }, text),
+    h("div", { class: "super-actions" }, button("Cancel", { onClick: cancel, focusKey: `${key}-cancel` }), button(yes, { kind: "super", onClick: confirm, focusKey: `${key}-on` })));
 }
 
 function modelsPage(app) {
@@ -298,6 +303,7 @@ function jobNotice(app) {
 
 function settingsPage(app) {
   const { settings, startup } = app.state;
+  const askDelete = (confirmDelete) => { app.set({ confirmDelete }); document.querySelector(confirmDelete ? "[data-key=delete-cancel]" : "[data-key=delete]").focus(); };
   const themes = h("select", { "aria-label": "Theme", "data-key": "theme", onchange: (event) => app.setting("theme", event.target.value) },
     [["system", "Match Windows"], ["light", "Light"], ["dark", "Dark"]].map(([value, text]) => h("option", { value, selected: settings.theme === value }, text)));
   return [
@@ -314,7 +320,9 @@ function settingsPage(app) {
     group("Privacy",
       row("Web help", webHelpNote(app), pick("Web help", [["parallel", "Parallel"], ["google", "Google"], ["off", "Off"]], settings.web_help, (value) => app.setting("web_help", value), "web-help")),
       settings.web_help !== "off" && row("Ask before searching", settings.super_user ? "Has no effect while super user mode is on." : "Shows you the words first, every time.", toggle("Ask before searching", settings.ask_search, (value) => app.setting("ask_search", value), "ask-search")),
-      row("Delete history", "Removes every saved task from this PC.", button("Delete", { kind: "danger", onClick: () => app.api.delete_history(), disabled: !app.state.runs.length }))),
+      row("Delete history", "Removes every saved task from this PC.", button("Delete", { kind: "danger", onClick: () => askDelete(true), disabled: !app.state.runs.length, focusKey: "delete" })),
+      app.state.confirmDelete && app.state.runs.length > 0 && confirmBox("delete", "Delete your history?", "Delete", h("p", null, "This removes every task in Activity. You can't undo it."),
+        () => askDelete(false), () => { app.set({ confirmDelete: false }); app.api.delete_history(); })),
     h("p", { class: "version" }, `Caret ${app.state.version}`),
   ];
 }

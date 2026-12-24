@@ -9,7 +9,7 @@ import pytest
 
 from caret import __main__ as terminal
 from caret import actions, app, models, runtime, screen, store
-from caret.agent import Result
+from caret.agent import Ask, Result
 from caret.app import APPROVED_KEY, RUN_KEY, Hotkeys
 
 OPEN = "[data-key=open_keys]"
@@ -152,6 +152,16 @@ def test_stop_keeps_working_when_keys_are_changed_during_a_task(settings):
     settings.click(OPEN)
     settings.press("alt", "shift", code=8, key="Backspace")
     assert settings.pressed == ["stop_keys"]
+
+
+def test_a_task_that_starts_while_keys_are_changed_can_be_stopped(settings, monkeypatch):
+    monkeypatch.setattr(app.Task, "run", lambda self: self.stop.wait(5) and Result("stopped", "Stopped."))
+    settings.click(OPEN)
+    assert not settings.shortcuts
+    settings.api.run("anything")
+    settings.press("alt", "shift", code=8, key="Backspace")
+    assert settings.pressed == ["stop_keys"]
+    settings.api.stop()
 
 
 def test_the_open_shortcut_can_be_changed_during_setup(open_page):
@@ -297,6 +307,42 @@ def test_the_stop_button(task, monkeypatch):
     task.bar.wait("App.state.current.status === 'stopped'")
 
 
+@pytest.fixture
+def question(task, monkeypatch):
+    """A question on the bar's window. `says` is what the task got as an answer, and `given_back` counts the keyboard going back."""
+    task.says, task.given_back = [], []
+    monkeypatch.setattr(app.Task, "run", lambda self: task.says.append(self.ask(Ask("Which one?", [], [("a", "This one")], "Cancel", box=True))) or Result("done", "Done."))
+    monkeypatch.setattr(app.Api, "take_keys", lambda self: task.given_back.append("taken"))
+    monkeypatch.setattr(app.Api, "give_keys_back", lambda self: task.given_back.append("back"))
+    monkeypatch.setattr(app, "_bring_forward", lambda handle: None)
+    monkeypatch.setattr(app, "_last_input", lambda: 0)
+    yield task
+    task.api.stop()  # or a failed test leaves the question open, and pytest never ends
+
+
+def test_keys_meant_for_another_app_do_not_answer_a_question(question, monkeypatch):
+    question.run()
+    question.bar.wait("document.querySelector('.ask-input')")
+    question.bar.js("App.state.current.ask.guard = Date.now() / 1000 + 60; 0")  # the first second, but slower
+    for code, key in ((65, "a"), (13, "Enter"), (32, " "), (27, "Escape")):
+        question.bar.press(code=code, key=key)
+    assert question.says == [] and question.bar.js("document.querySelector('.ask-input').value") == ""
+    until(lambda: question.given_back == ["back"] * 4)
+    question.bar.js("document.querySelector('.ask-input').dispatchEvent(new Event('pointerdown'))")  # clicking the box ends that
+    until(lambda: question.given_back[-1] == "taken")
+    question.bar.js("(() => { const box = document.querySelector('.ask-input'); box.focus(); box.value = 'the blue one'; })()")
+    question.bar.press(code=13, key="Enter")
+    until(lambda: question.says == ["the blue one"])
+
+
+def test_the_card_says_how_to_type_when_it_has_no_keyboard(question):
+    question.run()
+    question.bar.wait("document.querySelector('.ask-input')")
+    for kind, hint in (("blur", "Click the box or press Alt Shift Space to type"), ("focus", "Enter to send")):
+        question.bar.js(f"window.dispatchEvent(new Event('{kind}'))")
+        assert question.bar.text(".ask-keys").replace(" ", "").startswith(hint.replace(" ", ""))
+
+
 def test_web_help_and_asking_before_searching(settings, open_page, monkeypatch):
     seen = []
     monkeypatch.setattr(app.Task, "run", lambda self: seen.append((self.web_help, self.ask_search)) or Result("done", "Done."))
@@ -386,7 +432,13 @@ def test_export_and_delete_history(activity, open_page, tmp_path):
     assert activity.text(".notice strong") == "Saved caret-history.json in Downloads."
     assert len(json.loads((tmp_path / "caret-history.json").read_text(encoding="utf-8"))["runs"]) == 3
     activity.js("App.go('settings')")
-    activity.click(".btn-danger:not(:disabled)")
+    focused = "document.activeElement.dataset.key"
+    activity.click("[data-key=delete]")
+    assert activity.js(focused) == "delete-cancel" and len(store.history()) == 3
+    activity.click("[data-key=delete-cancel]")
+    assert activity.js(focused) == "delete" and len(store.history()) == 3 and activity.js("document.querySelector('[data-key=delete-on]')") is None
+    activity.click("[data-key=delete]")
+    activity.click("[data-key=delete-on]")
     activity.wait("!App.state.runs.length")
     assert store.history() == [] and open_page().js("App.state.runs.length") == 0
 

@@ -80,7 +80,7 @@ def test_changing_your_mind_stops(desk, pc, answer):  # noqa: F811
     assert result.status == "stopped" and len(asked) == 1 and pc == []
 
 
-@pytest.mark.parametrize("answer", ["search google for obs studio", "Search Google for OBS Studio", "yes", "the studio one", "obs studio"])
+@pytest.mark.parametrize("answer", ["search google for obs studio", "Search Google for OBS Studio", "yes", "obs studio"])
 def test_words_that_match_a_suggestion_choose_it(desk, pc, web, answer):  # noqa: F811
     brain = Brain(answers=["search google for OBS Studio", "search youtube for OBS tutorial"], question="Did you mean OBS Studio?")
     result, asked, _ = talk("open obs", brain, Typed(answer), **ONLINE)
@@ -122,10 +122,16 @@ def test_the_model_cannot_add_to_what_was_said():
         assert reword(added) == "sort it out, my notes"
 
 
+def test_part_of_a_suggestion_is_not_enough_to_open_the_browser(desk, pc, web):  # noqa: F811
+    brain = Brain(answers=["search google for OBS Studio", "search youtube for OBS tutorial"], question="Did you mean OBS Studio?")
+    for options in (ONLINE, {}):
+        assert len(talk("open obs", brain, Typed("the studio one"), "no", **options)[1]) == 2 and pc == []
+
+
 def test_describing_a_looked_up_name_searches_for_both_without_the_model(desk, pc, web):  # noqa: F811
     brain = Thinker("something else", answers=["search google for OBS Studio"], question="Did you mean obs, the app that says turn on dark mode?")
-    result, asked, _ = talk("open obs", brain, Typed("the other thing"), **ONLINE)
-    assert result.status == "done" and len(asked) == 1 and pc == ["https://google.com/search?q=obs+the+other+thing"]
+    result, asked, _ = talk("open obs", brain, Typed("the other thing"), "no", **ONLINE)
+    assert result.status == "stopped" and len(asked) == 2 and pc == [] and web == [("obs", "parallel"), ("obs other thing", "parallel")]
     assert not any(wanted == "request" for wanted, _ in brain.asked)
 
 

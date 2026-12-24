@@ -4,7 +4,7 @@ import sys
 import threading
 
 from caret import models, screen, store
-from caret.agent import Ask, Task
+from caret.agent import Ask, Task, Typed
 
 
 def in_terminal(request: str) -> int:
@@ -12,7 +12,9 @@ def in_terminal(request: str) -> int:
         print(question.title, *(f"\n  {name}: {value}" for name, value in question.facts))
         for number, (_, label) in enumerate(question.answers, 1):
             print(f"  {number}. {label}")
-        reply = input("Number, or Enter for no: ").strip()
+        reply = input("Number, your own words, or Enter to cancel: " if question.box else "Number, or Enter for no: ").strip()
+        if question.box and reply and not reply.isdigit():
+            return Typed(reply)
         return question.answers[int(reply) - 1][0] if reply.isdigit() and 0 < int(reply) <= len(question.answers) else "no"
 
     engine = models.Engine(store.settings()["gpu"])

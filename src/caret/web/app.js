@@ -8,12 +8,24 @@ const App = {
 
   async start() {
     this.api = window.pywebview.api;
-    this.state = { page: "home", search: "", filter: "all", step: 0, expanded: false, reads: null, stopping: false, chosen: false, job: null, jobError: "", checked: null, found: {}, recording: null, keyNote: null, confirmSuper: false, note: "", ...await this.api.state() };
+    this.state = { page: "home", search: "", filter: "all", step: 0, expanded: false, reads: null, stopping: false, chosen: false, job: null, jobError: "", checked: null, found: {}, recording: null, keyNote: null, confirmSuper: false, confirmDelete: false, note: "", ...await this.api.state() };
     this.applyTheme();
     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => this.applyTheme());
     setInterval(() => this.tick(), 1000);
-    // Clicking another app closes the bar, as in the Start menu.
-    if (this.float) window.addEventListener("blur", () => { if (!this.state.current) this.api.hide_bar(); });
+    if (this.float) {
+      window.addEventListener("focus", () => document.documentElement.classList.add("has-keys"));
+      window.addEventListener("blur", () => {
+        document.documentElement.classList.remove("has-keys");
+        if (!this.state.current) this.api.hide_bar();  // clicking another app closes the bar, as in the Start menu
+      });
+      // A question just took the keyboard while the user was starting to type somewhere else.
+      window.addEventListener("keydown", (event) => {
+        if (!(this.state.current?.ask?.guard > Date.now() / 1000)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this.api.give_keys_back();
+      }, true);
+    }
     this.render();
   },
 
@@ -36,7 +48,7 @@ const App = {
   },
 
   go(page) {
-    Object.assign(this.state, { page, search: "", step: 0, reads: null, note: "", recording: null, keyNote: null, confirmSuper: false });
+    Object.assign(this.state, { page, search: "", step: 0, reads: null, note: "", recording: null, keyNote: null, confirmSuper: false, confirmDelete: false });
     this.render();
     const content = document.querySelector(".content");
     if (content) content.scrollTop = 0;
