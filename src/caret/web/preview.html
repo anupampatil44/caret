@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Caret design preview</title>
+  <style>
+    :root { color-scheme: light; --bg: #dfe5e6; --bg2: #c3d0d2; --ink: #182022; --panel: #f7f9f9; --line: #c9d1d2; --pick: #0b6b63; }
+    :root[data-theme=dark] { color-scheme: dark; --bg: #1b2426; --bg2: #0f1517; --ink: #e8eeee; --panel: #1f2628; --line: #364043; --pick: #5fd0c2; }
+    * { box-sizing: border-box; }
+    body { margin: 0; height: 100vh; display: grid; grid-template-rows: auto 1fr; font: 13px/1.4 "Segoe UI Variable Text", "Segoe UI", sans-serif; color: var(--ink); background: linear-gradient(155deg, var(--bg), var(--bg2)); }
+    header { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+    header strong { font-size: 14px; }
+    label { display: flex; gap: 6px; align-items: center; }
+    select { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+    select:focus-visible { outline: 2px solid var(--pick); outline-offset: 1px; }
+    #stage { position: relative; overflow: hidden; display: grid; place-items: center; min-height: 0; padding: 20px; }
+    #frame { display: flex; flex-direction: column; overflow: hidden; }
+    #frame.window { width: min(1080px, 100%); height: min(720px, 100%); border-radius: 9px; border: 1px solid var(--line); box-shadow: 0 24px 60px rgb(0 0 0 / .28); background: var(--panel); }
+    #frame.setup { width: min(620px, 100%); height: min(600px, 100%); }
+    #frame.float { width: min(700px, 100%); align-self: start; margin-top: 9vh; }
+    #frame.pill { width: min(480px, 100%); }
+    #title { display: none; height: 32px; align-items: center; padding: 0 12px; font-size: 12px; }
+    #frame.window #title { display: flex; }
+    iframe { border: 0; width: 100%; flex: 1; min-height: 0; background: transparent; }
+    #toast { position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); padding: 9px 14px; border-radius: 8px; background: var(--ink); color: var(--panel); opacity: 0; transition: opacity .15s; pointer-events: none; }
+    #toast.on { opacity: 1; }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>Caret design preview</strong><span>Sample data only</span>
+    <label>Screen <select id="screen"></select></label>
+    <label>Theme <select id="theme"><option value="light">Light</option><option value="dark">Dark</option></select></label>
+    <label>Mode <select id="mode"><option value="private">Private</option><option value="gemini">Gemini</option></select></label>
+    <label>State <select id="data"><option value="normal">Normal</option><option value="empty">Empty</option><option value="loading">Loading</option><option value="error">Error</option><option value="offline">Offline</option></select></label>
+  </header>
+  <div id="stage"><div id="frame"><div id="title">Caret</div><iframe id="view" title="Caret screen"></iframe></div><div id="toast" role="status"></div></div>
+  <script>
+    "use strict";
+    const SCREENS = {
+      bar: ["Command bar", "float", { view: "bar" }],
+      running: ["Running", "float pill", { view: "pill", play: 1 }],
+      steps: ["Running, steps open", "float pill", { view: "pill", expanded: 1 }],
+      approval: ["Approval", "float pill", { view: "pill", status: "approval" }],
+      done: ["Finished", "float pill", { view: "pill", status: "done" }],
+      stopped: ["Stopped", "float pill", { view: "pill", status: "stopped" }],
+      stuck: ["Stuck", "float pill", { view: "pill", status: "failed" }],
+      setup: ["First run", "window setup", { view: "setup" }],
+      home: ["Home", "window", { view: "main", page: "home" }],
+      activity: ["Activity", "window", { view: "main", page: "activity" }],
+      run: ["Activity: what was sent", "window", { view: "main", page: "activity/r2" }],
+      permissions: ["Permissions", "window", { view: "main", page: "permissions" }],
+      models: ["Models", "window", { view: "main", page: "models" }],
+      settings: ["Settings", "window", { view: "main", page: "settings" }],
+    };
+    const $ = (id) => document.getElementById(id);
+    for (const [key, [label]] of Object.entries(SCREENS)) $("screen").add(new Option(label, key));
+
+    const start = new URLSearchParams(location.search);
+    $("theme").value = start.get("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    $("screen").value = start.get("screen") || "bar";
+    $("mode").value = start.get("mode") || "private";
+    $("data").value = start.get("data") || "normal";
+
+    function show() {
+      const [, shape, params] = SCREENS[$("screen").value];
+      document.documentElement.dataset.theme = $("theme").value;
+      $("frame").className = shape;
+      $("view").style.height = "";
+      const query = new URLSearchParams({ ...params, theme: $("theme").value, mode: $("mode").value, data: $("data").value });
+      $("view").src = `preview-frame.html?${query}`;
+      history.replaceState(null, "", `?${new URLSearchParams({ screen: $("screen").value, theme: $("theme").value, mode: $("mode").value, data: $("data").value })}`);
+    }
+    for (const id of ["screen", "theme", "mode", "data"]) $(id).addEventListener("change", show);
+
+    let timer;
+    addEventListener("message", ({ data }) => {
+      if (!data || !data.caret) return;
+      if (data.screen) { $("screen").value = data.screen; show(); }
+      if (data.height && $("frame").classList.contains("float")) { $("view").style.flex = "none"; $("view").style.height = `${data.height + 32}px`; }
+      else if (!$("frame").classList.contains("float")) $("view").style.flex = "";
+      if (data.toast) { $("toast").textContent = data.toast; $("toast").classList.add("on"); clearTimeout(timer); timer = setTimeout(() => $("toast").classList.remove("on"), 2600); }
+    });
+    show();
+  </script>
+</body>
+</html>
