@@ -28,7 +28,7 @@ Please keep these true. If a change needs to bend one, say so clearly in the pul
 
 - **Models only suggest.** Approvals, permissions and limits live in ordinary code, never in a prompt.
 - **Risky actions ask first**, and what was shown is exactly what gets done.
-- **Text from the web and from other apps is untrusted.** It can't become a step, save a preference or skip an approval.
+- **Text from the web and from other apps is untrusted.** It can't become a step, save a note or skip an approval.
 - **Files stay safe.** Personal folders only, never replace, delete only to the Recycle Bin.
 - **Nothing new leaves the PC** without being listed in the README and the [privacy page](docs/privacy-and-safety.md).
 - **No telemetry.**
@@ -42,7 +42,7 @@ Please keep these true. If a change needs to bend one, say so clearly in the pul
 
 Two easy places to start in `src/caret`:
 
-- **A website or app name Caret should know:** `_SITES` and `_ONLINE` in `actions.py`.
+- **A website or app name Caret should know:** `SITES` and `ONLINE` in `sites.py`. Everyday words, such as "inbox", are in `EVERYDAY` there.
 - **A Windows setting it should open:** `PAGES` in `actions.py`.
 
 ## Pictures

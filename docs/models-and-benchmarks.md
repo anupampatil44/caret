@@ -51,6 +51,21 @@ Some of these were made to be asked in another way, and may do better in their o
 
 **With real search results**, Gemma's questions did worse: 13 and 12 of 18 in two runs, compared with 14 with made-up ones. The code that cleans up the results changed between those two runs, and real results change by themselves too.
 
+## Everyday requests
+
+These are requests such as `open my email in chrome`, `check my calendar` or `gmail chrome`, with some typos. "Right" also counts asking **Which email do you use?**, because people really do use different ones. Caret should handle them without a model.
+
+| | Right | Unsure | Wrong |
+| --- | --- | --- | --- |
+| 42 requests, before this was built, with Gemma | 14 | 18 | 10 |
+| The same 42 now, without a model | 42 | 0 | 0 |
+| 20 more, written after the code, first try | 14 | 6 | 0 |
+| The same 20 after a fix | 20 | 0 | 0 |
+
+The third row is the fairest guess at how it does with wordings it hasn't seen.
+
+**Do saved notes confuse the language model?** They did at first. With ten notes in front of every request, **Steps** fell from 28 to 24 right. Caret now sends only hints that share a word with the request. With the same ten notes, **Vague** is 33 / 1 / 2, **Steps** is 28 / 4 / 2 and **Questions** is 14 of 18, about the same as without notes.
+
 ## Other tests
 
 | Test | Result |
@@ -98,6 +113,7 @@ Set up the project as in [Contributing](../CONTRIBUTING.md), and let Caret downl
 | Command | What it tests | Good to know |
 | --- | --- | --- |
 | `python benchmarks/picker.py` | Choosing what to click | |
+| `python benchmarks/everyday.py` | Everyday requests | `--no-model` needs no download |
 | `python benchmarks/vague.py` | Vague requests | |
 | `python benchmarks/steps.py` | Requests with several steps | |
 | `python benchmarks/clarify.py` | Questions | `--live` sends ten app names to Parallel |
@@ -105,7 +121,7 @@ Set up the project as in [Contributing](../CONTRIBUTING.md), and let Caret downl
 | `python benchmarks/devices.py` | Speed of each graphics card and the processor | |
 | `python benchmarks/live.py` | Whole tasks in real apps | **Moves windows and types on your PC** |
 
-Add `--processor` to leave the graphics card out, except with `devices.py`. The first four also take model files, given by their place in Caret's models folder:
+Add `--processor` to leave the graphics card out, except with `devices.py`. Add `--notes` to the everyday, vague, steps and questions tests to run them with ten saved notes. All but the last three also take model files, given by their place in Caret's models folder:
 
 ```powershell
 .venv\Scripts\python benchmarks\steps.py --show added\unsloth--Qwen3.5-4B-GGUF\Qwen3.5-4B-Q4_K_M.gguf

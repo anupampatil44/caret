@@ -55,9 +55,9 @@ First, see what Caret does, and choose whether it may look up names online:
 
 <img src="docs/images/welcome.png" alt="The first setup screen, which explains the download and has a box to allow looking up names online">
 
-Then pick your usual apps while the models download, or skip this:
+Then tell it how you like things opened while the models download, or skip this:
 
-<img src="docs/images/defaults.png" alt="The second setup screen, with menus for your browser, email, music and notes apps above a download bar">
+<img src="docs/images/notes.png" alt="The second setup screen, with a box for notes, three examples to click, and a download bar">
 
 </details>
 
@@ -67,10 +67,11 @@ Then pick your usual apps while the models download, or skip this:
 | --- | --- |
 | **Files** | `rename invoice.pdf to may.pdf and move it to Documents`<br>`create a folder called Taxes in Documents`<br>`find resume.docx` |
 | **Apps** | `open Notepad, write buy milk and save it as shopping`<br>`open Calculator and work out 45 times 12` |
-| **Web** | `open youtube in chrome`<br>`search youtube for lofi beats` |
+| **Web** | `open my email in chrome`<br>`search youtube for lofi beats` |
 | **Windows** | `turn on dark mode`<br>`make it louder`<br>`check for updates` |
 | **Inside an app** | `click Archive`<br>`type "see you at noon" in the message field` |
 | **In your own words** | `the wifi keeps dropping`<br>`jot down buy milk` |
+| **Things to remember** | `remember that my email is Gmail in Chrome`<br>`forget my email` |
 
 ## What it looks like
 
@@ -100,9 +101,9 @@ You see exactly what will happen, and where. Deleted files go to the Recycle Bin
 
 **It learns, but only with a yes**
 
-Show it which browser you like, and it offers to remember. You can change or forget each choice.
+Answer once, and it offers to remember. You see the exact note before it's saved.
 
-<img src="docs/images/remember.png" alt="A card asking “Always use Google Chrome for websites?” with No and Always buttons">
+<img src="docs/images/remember.png" alt="A card asking “Always open Gmail in Chrome for “email”?” with the note it would save, and No and Always buttons">
 
 </td>
 <td valign="top">
@@ -116,6 +117,10 @@ Press the shortcut, type, and press Enter. Your recent requests are there to use
 </td>
 </tr>
 </table>
+
+**Its memory is plain text.** Write how you like things opened, one note per line, and Caret shows what it understood. Notes only help choose what to open. They can't skip an approval.
+
+<img src="docs/images/memory.png" alt="The Memory section in Settings, with four notes in a text box and what Caret understood from each one below it">
 
 **Everything it did is in one place,** and stays on your PC.
 
@@ -157,7 +162,7 @@ flowchart TD
 - **Each app needs your permission** the first time. You can block any app for good.
 - **Your files are protected.** Caret works only in your personal folders, never replaces a file, and can undo a rename, move or copy.
 - **Some apps are off limits:** common password managers, terminals and system tools. Caret never types passwords.
-- **Text from the web isn't trusted.** It can help word a question, but it can't become a step, save a preference or skip an approval.
+- **Text from the web isn't trusted.** It can help word a question, but it can't become a step, save a note or skip an approval.
 
 Caret judges a button by its English name, so an unusual one can slip through. [See every rule, and where they can fail](docs/privacy-and-safety.md).
 
@@ -199,6 +204,8 @@ Caret should also use separate AMD Radeon and Intel Arc cards, but **only NVIDIA
 
 | Test | Result |
 | --- | --- |
+| Everyday requests, such as `open my email in chrome`, 42 | 42 right |
+| Everyday requests written after the code, 20 | 14 right and 6 unsure at first, all right after a fix |
 | Vague or casual requests, 36 | 32 right, 1 unsure, 3 wrong |
 | Requests with several steps, 34 | 28 right, 4 refused, 2 wrong |
 | Choosing the right button or field, 24 | 22 right |
@@ -206,7 +213,7 @@ Caret should also use separate AMD Radeon and Intel Arc cards, but **only NVIDIA
 | Asking a useful question, 18 | 14 with made-up search results, 12 with real ones |
 | Whole tasks in real apps, 10 | 8 done, on an earlier build |
 
-These are small tests we wrote ourselves and ran on one laptop. The first two are flattering, because we improved the instructions after seeing some of the mistakes. The whole-task test hasn't been repeated since the language model changed. [Read the full results and limits](docs/models-and-benchmarks.md).
+These are small tests we wrote ourselves and ran on one laptop. The first four are flattering, because we improved Caret after seeing some of the mistakes. The whole-task test hasn't been repeated since the language model changed. [Read the full results and limits](docs/models-and-benchmarks.md).
 
 ### Known limits
 

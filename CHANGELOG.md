@@ -12,7 +12,8 @@ The first release.
 - Turns loose wording and requests with several steps into actions, and checks those steps against what you asked.
 - Asks a short question when it isn't sure what you mean.
 - Looks up names it doesn't know with Parallel, or with Google if you choose it. You can turn this off.
-- Remembers your default browser, email, music and notes apps, and what names such as "my journal" mean, after you say yes.
+- Opens everyday things such as "my email in chrome" at once, and asks which service you use the first time.
+- Remembers how you like things opened, from plain notes such as "My email is Gmail. Open it in Chrome." You write them, or agree to them.
 
 ### Staying in control
 
