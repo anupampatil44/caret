@@ -133,6 +133,14 @@ select { min-height: 32px; padding: 0 8px; background: var(--surface); border: 1
 .ask-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 13px 15px 15px; }
 .ask-foot.is-list { flex-direction: column; }
 .ask-foot.is-list .btn { justify-content: flex-start; min-height: 36px; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.ask-foot.is-list .btn { flex: none; padding-block: 6px; }
+.ask-answers { display: flex; flex-direction: column; gap: 8px; max-height: 300px; margin: -3px -3px 1px; padding: 3px; overflow-y: auto; }
+.ask-type { display: flex; gap: 6px; }
+.ask-input { flex: 1; min-width: 0; min-height: 36px; padding: 0 11px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 6px; }
+.ask-input::placeholder { color: var(--muted); opacity: 1; }
+.ask-type .icon-btn { width: 36px; height: 36px; color: var(--on-accent); background: var(--accent); }
+.ask-type .icon-btn:hover { background: var(--accent-hover); }
+.ask-keys { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); }
 .pill-more { padding: 10px 15px 12px; border-top: 1px solid var(--line); }
 .pill-steps li { display: flex; align-items: center; gap: 9px; padding: 4px 0; color: var(--muted); }
 .pill-steps .is-now { font-weight: 600; color: var(--text); }

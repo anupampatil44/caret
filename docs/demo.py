@@ -45,7 +45,7 @@ def scenes():
 
     says, task = ("It asks instead of guessing", "A name it doesn't know gets looked up, then you choose"), "open davinci"
     looked, opened = "Searched the web for “davinci” with Parallel", "Opened google.com."
-    question = {"title": "Did you mean DaVinci Resolve?", "facts": [["You said", task], ["Looked up", "“davinci” with Parallel"]], "no": "None of these",
+    question = {"title": "Did you mean DaVinci Resolve?", "facts": [["You said", task], ["Looked up", "“davinci” with Parallel"]], "no": "Cancel", "box": True,
                 "answers": [["a", "Search google for DaVinci Resolve"], ["b", "Search youtube for DaVinci Resolve tutorial"], ["browser", "Search in my browser"]]}
     yield 0.9, *says, {"typed": "", "runs": []}
     yield from typing(says, task, [], 1)

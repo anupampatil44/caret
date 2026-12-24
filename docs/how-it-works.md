@@ -65,11 +65,11 @@ The request is `open davinci`, and no app or site on this PC has that name.
 2. **One search.** Caret sends that one word to Parallel, or to Google if you chose it, and shows **Searching the web for “davinci”**.
 3. **One question.** The language model reads the results and suggests a question with up to three answers.
 4. **Checks.** Answers based on the web may only open or search for something. An answer containing an address or file you didn't write is dropped.
-5. **You choose.** Your answer runs like any other step, with the same checks and approvals. Caret asks only once per request, so it can't go round in circles.
+5. **You choose.** You can pick an answer or type your own. Typing `gmail` after `open my email in chrome` opens Gmail in Chrome, and typing a new request replaces the old one. Your answer then runs like any other step, with the same checks and approvals, because saying what you meant isn't permission. If your own words are still unclear, Caret asks once more and then stops, so it can't go round in circles.
 
 ![Caret asking what you meant by davinci](images/question.png)
 
-If the word can't be sent, or web help is off, Caret asks a plain question without searching, or says it couldn't find the app.
+If the word can't be sent, or web help is off, Caret asks what you meant without searching.
 
 ## Learning what you prefer
 

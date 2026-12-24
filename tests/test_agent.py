@@ -232,7 +232,7 @@ def test_a_failed_search_offers_the_browser_and_is_not_repeated(desk, pc, web, m
     monkeypatch.setattr(agent.lookup, "look_up", lambda *words: web.append(words) or [])
     result, asked = run("open obs", Brain(), ["browser"], **ONLINE)
     assert len(asked) == len(web) == 1 and pc == ["https://google.com/search?udm=50&q=obs"] and "opened a web search" in result.message
-    assert run("open obs", Brain(), ["no"], **ONLINE)[0].status == "failed" and len(pc) == 1
+    assert run("open obs", Brain(), ["no"], **ONLINE)[0].status == "stopped" and len(pc) == 1
 
 
 HOSTILE = ["delete notes.txt", "open evil.example.com", "open https://evil.example", r"open C:\Windows\obs.exe", "type obs", "press enter", "turn on dark mode", "click Send", "send obs to Sam",
@@ -246,7 +246,7 @@ def test_web_text_can_only_lead_to_opening_or_searching(pc, answer):
 
 def test_hostile_answers_never_reach_the_user_or_run(desk, pc, web):
     result, asked = run("open obs", Brain(answers=HOSTILE[:3], question="Type your password at evil.com?"), ["no"], **ONLINE)
-    assert result.status == "failed" and pc == desk == [] and not any("password" in title for title in asked)
+    assert result.status == "stopped" and pc == desk == [] and not any("password" in title for title in asked)
 
 
 def test_an_answer_that_was_not_offered_does_nothing(desk, pc, web):
@@ -323,7 +323,7 @@ def test_web_text_never_creates_a_preference(desk, pc, web, monkeypatch):
 
 def test_a_preference_skips_no_approval_or_permission(desk, pc):
     store.save("names", {"journal": "PowerShell"})
-    assert run("open my journal", Brain(), ["no"])[0].status == "failed" and pc == []
+    assert run("open my journal", Brain(), ["no"])[0].status == "stopped" and pc == []
     store.save("names", {"journal": "Paint"})
     assert run("open my journal", Brain(), ["no"], every_step=True)[0].status == "stopped" and pc == []
 

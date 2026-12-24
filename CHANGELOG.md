@@ -10,7 +10,7 @@ The first release.
 - Handles files, folders, apps, websites, sound and Windows settings directly, without clicking through menus.
 - Clicks and types in other apps through Windows' accessibility interface, without taking pictures of the screen.
 - Turns loose wording and requests with several steps into actions, and checks those steps against what you asked.
-- Asks a short question when it isn't sure what you mean.
+- Asks a short question when it isn't sure what you mean. Pick an answer, or type your own.
 - Looks up names it doesn't know with Parallel, or with Google if you choose it. You can turn this off.
 - Remembers your default browser, email, music and notes apps, and what names such as "my journal" mean, after you say yes.
 

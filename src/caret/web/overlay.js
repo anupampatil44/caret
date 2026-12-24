@@ -96,7 +96,8 @@ function superStrip(app) {
 }
 
 function askCard(app, clock) {
-  const { title, facts, answers, no } = app.state.current.ask;
+  const { title, facts, answers, no, box } = app.state.current.ask;
+  if (box) return questionCard(app, clock);
   const list = answers.length > 2 || answers.some(([, label]) => label.length > 20);  // long answers must be readable in full
   const refuse = button(no, { onClick: () => app.api.answer("no"), focusKey: "deny" });
   return h("main", { class: "surface pill", role: "alertdialog", "aria-labelledby": "ask-title", "aria-describedby": "ask-facts" },
@@ -107,4 +108,26 @@ function askCard(app, clock) {
     h("div", { class: list ? "ask-foot is-list" : "ask-foot" },
       !list && refuse,
       answers.map(([value, label], index) => button(label, { kind: index === 0 && !list ? "primary" : "secondary", onClick: () => app.api.answer(value), focusKey: `answer-${index}` })), list && refuse));
+}
+
+// A question about what the user meant: answers to pick from, and a box for their own words.
+function questionCard(app, clock) {
+  const { ask } = app.state.current;
+  const send = () => { if (input.value.trim()) app.api.type_answer(input.value); };
+  const cancel = () => app.api.answer("no");
+  const hint = ask.answers.length ? "Or type what you meant" : "Type what you meant";
+  const input = h("input", {
+    class: "ask-input", type: "text", placeholder: hint, "aria-label": hint, maxlength: "300", autocomplete: "off", "data-key": "ask-input", value: ask.draft || "",
+    oninput: () => { ask.draft = input.value; },  // kept if the card is drawn again
+    onkeydown: (event) => { if (event.key === "Enter" && !event.isComposing) send(); },
+  });
+  queueMicrotask(() => { if (document.activeElement === document.body) input.focus(); });
+  return h("main", { class: "surface pill", role: "dialog", "aria-labelledby": "ask-title", onkeydown: (event) => { if (event.key === "Escape") cancel(); } },
+    h("div", { class: "pill-top" }, h("span", { class: "mark mark-ask" }, icon("help", 16)),
+      h("div", { class: "pill-text" }, h("div", { class: "pill-title", id: "ask-title" }, ask.title), h("div", { class: "pill-detail" }, "Caret waits for your answer.")), clock),
+    ask.facts.length > 0 && h("dl", { class: "facts" }, ask.facts.map(([name, value]) => [h("dt", null, name), h("dd", null, value)])),
+    h("div", { class: "ask-foot is-list" },
+      ask.answers.length > 0 && h("div", { class: "ask-answers" }, ask.answers.map(([value, label], index) => button(label, { onClick: () => app.api.answer(value), focusKey: `answer-${index}` }))),
+      h("div", { class: "ask-type" }, input, iconButton("arrow", "Send answer", send, { "data-key": "ask-send" })),
+      h("div", { class: "ask-keys" }, h("span", null, h("kbd", null, "Enter"), " to send"), button(ask.no, { onClick: cancel, focusKey: "deny" }))));
 }

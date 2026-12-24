@@ -80,6 +80,7 @@ Caret has no telemetry, no account and no server of its own. Your screen content
 | You name something Caret doesn't know | That name, without asking first | Parallel, or Google if you chose it. Nothing if web help is off |
 | You ask for a website or a search | The address or search words | That site, in your browser |
 | You click **Search in my browser** | The words Caret showed you | Google, in your browser |
+| You type a description of a name Caret looked up, such as `the video editor` | The name and what you typed | Google, in your browser |
 
 Every site and service you reach also sees your IP address.
 
@@ -93,7 +94,7 @@ Change it under **Settings > Privacy**.
 | --- | --- | --- |
 | **Parallel** (default) | Sends the name to Parallel's search service | Parallel may use search words for training. See its [terms](https://parallel.ai/customer-terms) and [privacy policy](https://parallel.ai/privacy-policy). It isn't clear that its terms cover apps like this one, so access could stop |
 | **Google** | Reads a normal results page in a hidden window, without your Google account or cookies | Google doesn't allow automated searches and may show a robot check. Caret then stops, and doesn't try to get past it |
-| **Off** | Caret never searches by itself | It asks a plain question, or says it couldn't find the app |
+| **Off** | Caret never searches by itself | It asks you what you meant |
 
 The card shows each search while it runs:
 
@@ -113,7 +114,7 @@ The card shows each search while it runs:
 
 These rules look at how the words are written. **A private name that looks like an app name can still be sent.** Turn on **Ask before searching** to see the words first (super user mode skips this), or turn web help off.
 
-**What comes back is treated as untrusted.** It can help word a question, and nothing more. It can't become a step by itself, save a preference, skip an approval or turn on super user mode. An answer based on it can only open or search for something, and only after you pick it. The text appears in **Activity** until Caret closes, so you can see what was used.
+**What comes back is treated as untrusted.** It can help word a question, and nothing more. It can't become a step by itself, save a preference, skip an approval or turn on super user mode. An answer based on it can only open or search for something, and only after you pick it or type words that match it. The text appears in **Activity** until Caret closes, so you can see what was used.
 
 ### The models
 

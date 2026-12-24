@@ -101,6 +101,35 @@ def clarify(model: LocalModel, request: str, apps: Sequence[str], found: Sequenc
     return question, answers
 
 
+_REWORD_RULES = """Someone asked their Windows PC for something that wasn't clear. Caret asked what they meant, and they answered. Write the one request they want now, as they would have said it.
+
+- Use the answer to fill in or correct the request. Keep the other details of the request, such as names and the browser.
+- If the answer is a new request that has nothing to do with the first, write only the new one.
+- Never add anything that neither the request nor the answer says."""
+_REWORD_EXAMPLES = [
+    ("open my calendar in edge", "Which calendar do you use?", "the google one", "open google calendar in edge"),
+    ("make it better", "What should be better?", "the sound is bad", "fix the bad sound"),
+    ("put the report somewhere safe", "What did you mean?", "report.pdf, in documents", "move report.pdf to documents"),
+    ("sort this out", "What did you mean?", "find me a pasta recipe", "find me a pasta recipe"),
+]
+_REWORD_SHAPE = {"type": "object", "properties": {"request": {"type": "string", "maxLength": 300}}, "required": ["request"], "additionalProperties": False}
+
+
+def reword(model: LocalModel, request: str, question: str, answer: str) -> str:
+    """The unclear request and the user's answer as one request. Falls back to their own words when the model adds something."""
+    messages = [{"role": "system", "content": _REWORD_RULES}]
+    for *asked, wanted in [*_REWORD_EXAMPLES, (request, question, answer, "")]:
+        messages.append({"role": "user", "content": "Request: {}\nQuestion: {}\nAnswer: {}".format(*asked)})
+        if wanted:
+            messages.append({"role": "assistant", "content": json.dumps({"request": wanted})})
+    said = f"{request}, {answer}"
+    try:
+        new = " ".join(json.loads(model.write(messages, _REWORD_SHAPE))["request"].split())
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return said
+    return new if new and not invented(said, [new]) and not added_action(said, new) else said
+
+
 # Words for the same action. A step may only do what the request asked for, and may not leave it out.
 _ACTIONS = [re.compile(rf"\b(?:{words})", re.IGNORECASE) for words in (
     r"delet|remov|eras|recycl|trash|bin\b|get rid", r"renam", r"mov(?:e|ing)\b|put\b|take\b|transfer", r"cop(?:y|ies)|duplicat",
