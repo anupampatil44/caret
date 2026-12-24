@@ -26,11 +26,11 @@ No account, API key or subscription.
 
 ## Local instead of an API
 
-Most AI that uses a computer sends a screenshot to a big model in the cloud, gets back a click, and repeats. Caret splits the job between two small models on your PC. Neither is very clever, so each gets one narrow job and ordinary code checks the answers.
+Most AI that uses a computer sends a screenshot to a big model in the cloud, gets back a click, and repeats. The newest ones skip the wait and stream your screen instead. Caret does neither. It splits the job between two small models on your PC. Neither is very clever, so each gets one narrow job and ordinary code checks the answers.
 
 | | The usual API way | Caret |
 | --- | --- | --- |
-| **What the AI sees** | Screenshots, sent to the cloud | The names of buttons and fields, read on your PC. For "add more detail" in Paint, the picture too |
+| **What the AI sees** | Screenshots or live video of your screen, sent to the cloud | A list of the buttons and fields, read on your PC. In Paint, [a screenshot too](#does-it-use-screenshots), which stays on your PC |
 | **How it picks a click** | One big model works out where to click | A decision model picks from a list of what's really there, so it can't invent a button |
 | **What it costs** | A subscription, or a bill per use | Electricity |
 | **Without internet** | Stops | Keeps working, apart from websites and looking up unknown names |
@@ -43,6 +43,8 @@ If you want the cleverest one, use an API. I wanted one that's free to run and k
 I was bored.
 
 I saw OpenAI's [Skydive](https://openai.com/index/meet-skydive/) and thought it was very cool. Then I saw [Freefall](https://github.com/walidboulanouar/freefall), an open-source version of the idea that works with any model. Also cool. I just didn't want a subscription or an API bill for asking my PC to open Notepad, so I wanted to see how far small local models could get.
+
+They're fast because they watch your screen as it changes. Skydive sends a [live video of your whole desktop](https://openai.com/index/meet-skydive/) to OpenAI's model, and Freefall streams your screen to the model you pick. No stopping for a screenshot after every click. Doing that with small models on my laptop seemed optimistic, so Caret reads the list of buttons instead. It's slower, and it can't see a game or a video, but nothing on your screen has to leave the room.
 
 It's Windows only because that's what I use (I like gaming, but I work full time and I'm usually too tired to play, so at least the graphics card gets some use).
 
@@ -59,11 +61,12 @@ Probably not very actively. I vibe-coded it for fun, as a proof of concept. If y
 ## What it does
 
 - Opens apps and websites, handles files, changes Windows settings, and clicks and types in other apps.
-- Reads the names of buttons and fields the way a screen reader does. The one time it looks at a picture is when you ask for more detail in a Paint drawing. That picture stays in memory on your PC.
+- Reads the names of buttons and fields the way a screen reader does. In Paint it also [works from screenshots](#does-it-use-screenshots), which never leave your PC.
 - Follows on from what you just did. Ask for `open the first video` on a YouTube results page, or `add a tree` to a drawing, and it carries on there.
 - Asks before it deletes, sends, buys, installs or signs in, unless you turn that off.
-- Asks what you meant when it isn't sure. Pick an answer or type your own, and it offers to remember it.
-- [Looks up names it doesn't know](#when-it-doesnt-know-a-name) on the web, and the model on your PC reads the results.
+- Asks what you meant when it isn't sure. Pick an answer or type your own.
+- Suggests real buttons when it gets lost inside an app, so you don't have to work out what they're called.
+- [Looks things up](#when-it-doesnt-know-something) on the web when it doesn't know them, and the model on your PC reads the results.
 - Remembers how you like things opened, in a plain text file you can edit.
 - Skips the AI when it can. Renaming a file doesn't need a neural network.
 
@@ -100,24 +103,26 @@ There are two small models and a lot of ordinary Python.
 
 | Part | What it does |
 | --- | --- |
-| **Language model** (Gemma 4 E2B) | Turns loose wording into steps. `jot down buy milk` becomes `open Notepad`, then `write buy milk` |
-| **Decision model** (OneJev 1.6 4B) | Looks at the buttons and fields in a window and picks the one to use |
+| **Language model** (Gemma 4 E2B) | Turns loose wording into steps. `jot down buy milk` becomes `open Notepad`, then `write buy milk`. Inside an app, it suggests what to try next. It also makes up drawings, and looks at yours when you ask for more detail |
+| **Decision model** (OneJev 1.6 4B) | Picks which button or field to use from a list, and says when a step is finished |
 | **Python** | Runs the show. It checks what the models say, asks you when it should, does the clicking and typing, and checks the result |
 
 ```mermaid
 flowchart LR
   You(["You"]) <--> Boss
   subgraph PC["Your PC"]
-    Boss["<b>Caret</b><br/>ordinary Python"]
+    Boss["<b>Caret</b><br/>ordinary Python,<br/>makes every decision"]
     Talker["<b>Language model</b>"]
     Picker["<b>Decision model</b>"]
-    Apps["Your files, apps<br/>and Windows settings"]
-    Boss <-->|"your words in,<br/>steps out"| Talker
-    Boss <-->|"a list of controls in,<br/>one choice out"| Picker
-    Boss <-->|"reads, clicks,<br/>types, checks"| Apps
+    Apps["Your apps, files<br/>and Windows settings"]
+    Boss <-->|"<b>in:</b> your words, the window's title, your last request,<br/>and your drawing if you want more detail<br/><b>out:</b> steps, questions, what to try next"| Talker
+    Boss <-->|"<b>in:</b> a list of buttons and fields<br/><b>out:</b> one of them, or none"| Picker
+    Boss <-->|"<b>in:</b> clicks, typing, drawing, file changes<br/><b>out:</b> names of buttons and fields, a screenshot in Paint"| Apps
   end
-  Boss -.->|"only a name it doesn't know,<br/>and you can turn this off"| Web["Web search"]
+  Boss <-.->|"<b>in:</b> a name, or a few everyday words<br/><b>out:</b> a few results. You can turn this off"| Web["Web search"]
 ```
+
+The two models never talk to each other, and neither can click anything. Everything goes through the Python in the middle.
 
 ### Why two models?
 
@@ -129,47 +134,82 @@ Before choosing, it's asked two other things: is the request clear, and is the r
 
 ### Is it really local?
 
-Yes. Both models run through [llama.cpp](https://github.com/ggml-org/llama.cpp) on your graphics card, or your processor if they don't fit. The rest is plain Python in [`agent.py`](src/caret/agent.py), with no cloud service or agent framework behind it. The one exception is [looking up names it doesn't know](#when-it-doesnt-know-a-name), which you can turn off.
+Yes. Both models run through [llama.cpp](https://github.com/ggml-org/llama.cpp) on your graphics card, or your processor if they don't fit. The rest is plain Python in [`agent.py`](src/caret/agent.py), with no cloud service or agent framework behind it. The one exception is [looking things up](#when-it-doesnt-know-something), which you can turn off.
 
 ### The life of a request
 
 The models suggest, the Python decides, and a lot of requests never reach a model at all.
 
+**First, Caret works out the steps:**
+
 ```mermaid
 flowchart TD
   A["You type a request"] --> B{"Does Caret know<br/>this wording?"}
   B -->|yes| E["One or more steps"]
-  B -->|no| C["Language model<br/>suggests steps"]
+  B -->|no| C["Language model suggests steps.<br/>It also knows which window is in front<br/>and what you just did"]
   C --> D{"Do the steps match<br/>what you asked?"}
   D -->|yes| E
   D -->|"no, or unclear"| Q["Caret asks what you meant"]
-  E -->|"a name nobody here knows"| W["Looks the name up online"]
+  E -->|"a name nobody here knows"| W["Looks the name up online,<br/>if that's allowed"]
   W --> Q
   Q -->|"you pick or type an answer"| B
   E --> F{"Is there a direct way<br/>to do this step?"}
+  F -->|"no, it's inside an app"| G["See the next diagram"]
   F -->|yes| H{"Is it risky,<br/>or a guess?"}
-  F -->|no| G["Decision model picks<br/>one button or field"]
-  G --> H
-  H -->|no| J["Caret does it"]
+  H -->|no| J["Caret does it, checks the result<br/>and saves it to history"]
   H -->|yes| I["Caret asks you"]
   I -->|Allow| J
-  J --> K["Checks the result, saves it to history"]
 ```
+
+**Inside an app, it goes one action at a time:**
+
+```mermaid
+flowchart TD
+  R["Reads the buttons and fields<br/>in the window"] --> N{"Did you name it or count it?<br/><i>click Reply, open the first video</i>"}
+  N -->|yes| H{"Is it a risky button?"}
+  N -->|no| P["Decision model picks one"]
+  P -->|"picked one"| H
+  P -->|"none fits, or it's unclear"| L["Looks up how, if that's allowed.<br/>Language model suggests<br/>up to 3 buttons on screen"]
+  L --> Q["You pick one,<br/>or type its name"]
+  Q --> H
+  H -->|no| C["Clicks it and reads<br/>the window again"]
+  H -->|yes| I["Caret asks you"]
+  I -->|Allow| C
+  C --> Z{"Finished?"}
+  Z -->|yes| Done["Next step"]
+  Z -->|no| X["Language model suggests what's next.<br/>If that fails, the decision model<br/>gets one try"]
+  X -->|"has an idea"| H
+  X -->|"out of ideas"| L
+```
+
+### Does it use screenshots?
+
+Only in Paint, for now. A drawing has no buttons to read, so Caret takes a screenshot of the canvas and uses it in two ways:
+
+- **To find empty space,** so a new drawing doesn't land on top of yours. That's ordinary Python looking for blank areas.
+- **To see what you've drawn,** when you ask for `add more detail`. The language model looks at the picture and suggests what's missing.
+
+Screenshots stay in memory on your PC, and are never saved or sent. Everywhere else Caret works from the names of things, which is quicker for small models and means they can't misread a button.
 
 [Follow one request from start to finish](docs/how-it-works.md), with the code behind each part.
 
-### When it doesn't know a name
+### When it doesn't know something
 
-Small models would rather guess than admit they don't know something, so Caret looks it up. Say you type `open davinci` and nothing on your PC is called that:
+Small models would rather guess than admit they don't know, so Caret looks things up. There are two cases.
 
-1. **Python decides what may be sent:** only the name, never your whole request, and nothing that looks like a file, an address or a long number.
-2. **It searches once,** with [Parallel](https://parallel.ai), which needs no key or account, or with Google if you prefer.
-3. **The language model on your PC reads the results** and turns them into a question with up to three answers.
-4. **You choose,** or type what you meant. Nothing opens until you do.
+**A name it doesn't know.** You type `open davinci` and nothing on your PC is called that. Caret searches for that name, and the language model turns the results into a question with up to three answers.
 
-Web pages can say anything, so the results are never treated as instructions. An answer based on them can only open or search for something.
+**How to do something in an app.** You're in Gmail, you type `remind me about this tomorrow`, and no button is called that. Caret searches for `how to remind me about this tomorrow in Gmail`, and then offers buttons that are really on your screen, such as **Snooze**. Pick one, and it carries on from there.
 
-This is the one thing Caret does online by itself. It's on by default, and you can turn it off or make it ask first. [Exactly what gets sent](#what-leaves-your-pc).
+In both cases:
+
+1. **Python decides what may be sent.** A name can't look like a file, an address or a long number. A "how to" is sent only if every word is on [a fixed list of everyday words](src/caret/lookup.py), such as "move", "page" and "bigger", and only with the name of an installed app or a well-known website. `show the chat with Priya` isn't searched, because "Priya" isn't on the list.
+2. **It uses** [Parallel](https://parallel.ai), which needs no key or account, or Google if you prefer.
+3. **You choose.** Nothing opens and nothing is clicked until you do.
+
+Web pages can say anything, so the results are never treated as instructions. They can only help word a question. A risky button still needs its own yes.
+
+This is the one thing Caret does online by itself. It's on by default, and you can turn it off or make it ask first. If it can't search, it suggests buttons without the web's help. [Exactly what gets sent](#what-leaves-your-pc).
 
 ## You stay in control
 
@@ -184,7 +224,7 @@ Caret judges a button by its English name, so an unusual one can slip through. [
 
 ## What leaves your PC
 
-There is no telemetry. Your screen contents, files and full requests are never sent to an AI service. Caret goes online only for these:
+There is no telemetry. Your screen, your files and your history are never sent anywhere. Caret goes online only for these:
 
 | When | What is sent | Where |
 | --- | --- | --- |
@@ -192,12 +232,13 @@ There is no telemetry. Your screen contents, files and full requests are never s
 | You look up or download another model | The model's name, and your token if you added one and the model has terms to accept | Hugging Face |
 | **You name something Caret doesn't know** | **That name, without asking first** | **Parallel, or Google if you chose it. Nothing if web help is off** |
 | You describe that name in your own words, such as `the video editor` | The name and your description, without asking first | The same service. Nothing if web help is off |
+| You ask for something in an app and Caret can't tell how | `how to`, what you asked for and the app's name, without asking first. Only if every word is on a list of everyday words | The same service. Nothing if web help is off |
 | You ask for a website or a search | The address or search words | That site, in your browser |
 | You click **Search in my browser** or **Show how online**, or answer with something like `google it` | The words it showed you | Google, in your browser |
 
 Every site and service you reach also sees your IP address.
 
-**About the automatic search:** it also holds back anything you put in quotes or call "my", but a private name that looks like an app name can still be sent. To see the words first, turn on **Ask before searching**. To stop it, set **Web help** to **Off**. Parallel may use search words for training, and it isn't clear that its terms cover apps like this one. [Read the details](docs/privacy-and-safety.md#web-help).
+**About the automatic search:** it also holds back anything you put in quotes or call "my", but a private name that looks like an app name can still be sent. To see a name before it's sent, turn on **Ask before searching**. That also stops "how to" searches. To stop all of it, set **Web help** to **Off**. Parallel may use search words for training, and it isn't clear that its terms cover apps like this one. [Read the details](docs/privacy-and-safety.md#web-help).
 
 ## Models and hardware
 
@@ -205,6 +246,8 @@ Every site and service you reach also sees your IP address.
 | --- | --- | --- |
 | Choosing what to click | [OneJev 1.6 4B](https://huggingface.co/mradermacher/OneJev1.6-4B-GGUF), 2.7 GB | [OneJev 1.6 0.8B](https://huggingface.co/mradermacher/OneJev1.6-0.8B-GGUF), 0.8 GB |
 | Understanding requests | [Gemma 4 E2B](https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF), 3.1 GB | [Qwen3.5 2B](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF), 1.3 GB |
+
+Gemma also needs a 1 GB add-on to look at drawings. It runs on the processor, so it takes nothing from your graphics card.
 
 You don't need a graphics card, but it helps. On my laptop:
 
@@ -238,7 +281,7 @@ I'm marking my own homework here. These are small tests, written for this projec
 ### Known limits
 
 - It understands English only.
-- Games and some older apps give it very little to read, so it can't do much in them.
+- Games and some older apps give it very little to read, and it doesn't look at screenshots of them, so it can't do much there.
 - It has 19 simple drawings built in, such as a duck or a car, and can put them side by side. Anything else is a rough sketch, sometimes a very abstract one. "Add more detail" adds things from the same list, and its taste is questionable: it once parked a boat above a car.
 - It can't control apps running as administrator.
 - Vague requests about something on screen, such as "the old one", often end in a question.

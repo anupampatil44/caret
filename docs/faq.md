@@ -71,7 +71,7 @@ You were using another app, so Caret left the keyboard there. Click the box or p
 
 ### It got stuck partway
 
-Caret asks what to do when nothing it tries changes the screen, or when one step takes more than 12 actions or 2 minutes. The card says what is done and what isn't. Let it try again, choose **Show how online**, or choose **Stop here** and finish by hand.
+Caret asks what to do when nothing it tries changes the screen, or when one step takes more than 12 actions or 2 minutes. The card says what is done and what isn't. Pick one of the buttons it suggests, let it try again, choose **Show how online**, or choose **Stop here** and finish by hand.
 
 ### How do I close it completely?
 
@@ -121,11 +121,11 @@ If it still doesn't work, the card says why. Usually the terms were accepted wit
 
 ### Is it completely private?
 
-Your screen, files and full requests are never sent to an AI service. One thing is sent by default: when you name something Caret doesn't know, that name goes to a search service, and so does your description if you explain it. You can turn that off. [Everything that leaves your PC is listed here](privacy-and-safety.md#what-leaves-your-pc).
+Your screen and files are never sent anywhere. Two things go to a search service by default: a name Caret doesn't know, with your description if you explain it, and `how to` questions about an app, if they contain only everyday words. You can turn both off. [Everything that leaves your PC is listed here](privacy-and-safety.md#what-leaves-your-pc).
 
 ### Does it record my screen?
 
-Not in general. In Paint it checks which parts of your drawing are empty, and if you ask for more detail, the language model on your PC looks at the drawing. Those pictures are never saved or sent. Otherwise it reads the names of buttons, fields and lists in the window you're working in, and only while it's doing a task.
+No. It takes a screenshot only in Paint, to find empty space, and if you ask for more detail, so the language model on your PC can look at the drawing. Screenshots are never saved or sent. Otherwise it reads the names of buttons, fields and lists in the window you're working in, and only while it's doing a task.
 
 ### What does it remember?
 

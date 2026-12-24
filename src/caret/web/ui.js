@@ -73,7 +73,7 @@ const SERVICES = { parallel: "Parallel", google: "Google" };
 
 function onlineNote(app) {
   const service = SERVICES[app.state.settings.web_help];
-  return service ? `Looks up names it doesn't know with ${service}` : "Web help is off";
+  return service ? `Looks up what it doesn't know with ${service}` : "Web help is off";
 }
 
 function localBadge(app) {

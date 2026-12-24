@@ -8,10 +8,12 @@ The first release.
 
 - Opens from any app with `Alt+Shift+Space`, and stops with `Alt+Shift+Backspace`. Both can be changed.
 - Handles files, folders, apps, websites, sound and Windows settings directly, without clicking through menus.
-- Clicks and types in other apps through Windows' accessibility interface, without taking pictures of the screen.
+- Clicks and types in other apps through Windows' accessibility interface, and carries on from what's already open.
 - Turns loose wording and requests with several steps into actions, and checks those steps against what you asked.
+- Draws in Paint, and adds to a drawing without covering it. This is the only place it takes screenshots.
 - Asks a short question when it isn't sure what you mean. Pick an answer, or type your own.
-- Looks up names it doesn't know with Parallel, or with Google if you choose it. You can turn this off.
+- Suggests buttons that are on screen when it gets lost inside an app.
+- Looks up names it doesn't know, and how to do things in an app, with Parallel, or with Google if you choose it. You can turn this off.
 - Opens everyday things such as "my email in chrome" at once, and asks which service you use the first time.
 - Remembers how you like things opened, from plain notes such as "My email is Gmail. Open it in Chrome." You write them, or agree to them.
 

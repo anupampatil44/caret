@@ -167,7 +167,7 @@ function superGroup(app) {
     row("Super user mode", busy ? "You can turn this on when the current task has finished." : "Caret goes ahead without asking for permission. It stays on until you turn it off.", control),
     confirmSuper && !settings.super_user && !busy && confirmBox("super", "Turn on super user mode?", "Turn on",
       [h("p", null, "Caret will do these without asking you:"),
-        h("ul", null, ["Use any app you haven't set to Never.", "Delete, send, buy, submit, install and sign in.", "Change files and settings based on its best guess at what you meant.", "Look up names online, unless web help is off."].map((text) => h("li", null, text))),
+        h("ul", null, ["Use any app you haven't set to Never.", "Delete, send, buy, submit, install and sign in.", "Change files and settings based on its best guess at what you meant.", "Search online by itself, unless web help is off."].map((text) => h("li", null, text))),
         h("p", null, "Caret can misunderstand you or press the wrong button. A sent message, a payment or something deleted inside an app may be impossible to undo. You use this at your own risk.")],
       () => app.set({ confirmSuper: false }), () => { app.set({ confirmSuper: false }); app.api.set_super_user(true); })));
 }
@@ -334,8 +334,8 @@ function pick(label, options, value, onChange, key) {
 function webHelpNote(app) {
   const link = (text, address) => h("button", { type: "button", class: "link", onclick: () => app.api.open_link(address) }, text);
   return {
-    parallel: ["When you name something Caret doesn't know, it looks that name up by itself. Parallel receives the name, any description you add and your IP address, and may use search words for training. ", link("Terms", "https://parallel.ai/customer-terms"), link("Privacy policy", "https://parallel.ai/privacy-policy")],
-    google: "When you name something Caret doesn't know, it looks that name up by itself. Google receives the name, any description you add and your IP address. Google doesn't allow automated searches, so it may show you a robot check.",
+    parallel: ["When Caret doesn't know a name, or how to do something in an app, it searches by itself. Parallel receives that name and any description you add, or a \"how to\" made only of everyday words, and your IP address. It may use search words for training. ", link("Terms", "https://parallel.ai/customer-terms"), link("Privacy policy", "https://parallel.ai/privacy-policy")],
+    google: "When Caret doesn't know a name, or how to do something in an app, it searches by itself. Google receives that name and any description you add, or a \"how to\" made only of everyday words, and your IP address. Google doesn't allow automated searches, so it may show you a robot check.",
     off: "Caret never searches by itself. It asks you a question instead.",
   }[app.state.settings.web_help];
 }
@@ -437,7 +437,7 @@ function setupWindow(app) {
       point("shield", "You stay in charge", "Caret asks before it sends, buys, deletes or installs anything."),
       point("stop", "Stop at any time", ["Press ", shortcut(state.settings.stop_keys), " from any app."]),
       point("download", "One download", "The AI models are about 7 GB."),
-      point("search", "Looks up names it doesn't know", ["Caret looks these up online with Parallel, which sees the name, any description you add and your IP address. ",
+      point("search", "Looks up what it doesn't know", ["Caret searches online with Parallel for names it doesn't know, and for how to do things in an app. Parallel sees those words and your IP address. ",
         h("label", { class: "check" }, h("input", { type: "checkbox", checked: state.settings.web_help !== "off", "data-key": "setup-web", onchange: (event) => app.setting("web_help", event.target.checked ? "parallel" : "off") }), "Allow this")])),
     jobNotice(app),
     h("div", { class: "setup-actions" }, button(state.jobError ? "Try again" : "Download and set up", { kind: "primary", onClick: download, focusKey: "setup-next" }))];

@@ -1,6 +1,7 @@
-"""Looks up a name on the web, so Caret can ask a better question about it.
+"""Looks things up on the web, so Caret can ask a better question about them.
 
-Nobody approves each search, so `sendable` decides what may leave this PC: a short name from the request, and nothing else.
+Nobody approves each search, so two rules decide what may leave this PC: `sendable` for a short name from the request, and
+`everyday` for something to do in an app.
 What comes back is untrusted. It helps word a question, and is never run or treated as an instruction.
 """
 
@@ -43,8 +44,37 @@ def sendable(words: str, request: str) -> str:
     return "" if private else words
 
 
+# Ordinary words for doing things in an app. No names, and nothing about health, money or work.
+_EVERYDAY = set("""
+a an the this that these those it its them all every each any some more less one two three both other another next previous last first second third new old same again now
+to in into on onto of off at by for from with without and or not as up down out over under between back away here there than so only just about what which who when where how why if because while instead
+i me you be is are was do does make made let get go going put take keep turn set use show hide see look view find open close start stop begin end pause play resume skip repeat shuffle
+add remove delete clear undo redo cut copy paste move drag drop insert change edit replace rename save export import print download upload share send reply forward archive snooze
+mark unmark pin unpin star flag mute unmute block unblock follow unfollow like unlike subscribe unsubscribe join leave record capture crop rotate flip resize zoom scroll select choose pick click tap press
+switch swap sort filter group ungroup split merge combine join wrap align center centre indent number count sum highlight underline draw fill paint erase blur sharpen brighten darken lighten
+freeze unfreeze lock unlock expand collapse minimize maximize refresh reload update install connect disconnect enable disable allow reset restore schedule remind translate
+bigger smaller larger wider narrower taller shorter longer higher lower louder quieter brighter darker lighter faster slower better clearer full half normal default automatic automatically
+big small large wide tall short long high low loud quiet bright dark light fast slow bold italic plain empty blank hidden visible online offline public private read unread
+black white red green blue yellow orange purple pink brown grey gray colour color colours colors
+page pages line lines row rows column columns cell cells table tables chart charts graph list lists bullet bullets heading headings title titles text word words letter letters font fonts size
+space spacing margin margins border borders header footer footnote numbers numbering top bottom left right side middle corner edge background foreground front
+picture pictures image images photo photos video videos audio sound music song songs track album playlist lyrics captions subtitles volume speed quality camera microphone screen screenshot
+window windows tab tabs menu menus toolbar sidebar panel button buttons link links bar box field settings options preferences mode theme layout view history bookmark bookmarks
+file files folder folders document documents sheet slide slides note notes message messages email emails mail chat chats comment comments post posts notification notifications
+inbox spam trash bin draft drafts attachment attachments reminder reminders alarm timer event calendar map
+today tomorrow yesterday later time date day week month year minute minutes hour hours scientific calculator people everyone hearing seeing moving
+changes changed since black-and-white
+""".split())
+
+
+def everyday(task: str) -> bool:
+    """Whether something to do in an app may be searched for: a few words, and every one of them ordinary."""
+    words = task.casefold().rstrip(".!? ").split()
+    return 0 < len(words) <= 10 and all(word.strip(",") in _EVERYDAY for word in words)
+
+
 def look_up(words: str, service: str, stop: threading.Event) -> list[str]:
-    """A few short results, or none if the service is blocked, slow or broken. `words` must come from `sendable`."""
+    """A few short results, or none if the service is blocked, slow or broken. `words` must have passed `sendable` or `everyday`."""
     deadline, results = time.monotonic() + SECONDS, []
 
     def over() -> bool:
@@ -74,7 +104,7 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
 
 
 def _parallel(words: str, over: Callable[[], bool]) -> list[str]:
-    question = {"objective": f"Find what '{words}' is, for a Windows user", "search_queries": [words]}
+    question = {"objective": f"Find {words}, on Windows" if words.startswith("how to ") else f"Find what '{words}' is, for a Windows user", "search_queries": [words]}
     request = urllib.request.Request(
         "https://mcp.parallel.ai/mcp?tools=web_search",
         json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "web_search", "arguments": question}}).encode(),

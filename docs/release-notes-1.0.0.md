@@ -24,7 +24,8 @@ To check your download, run `Get-FileHash Caret-Setup-1.0.0.exe` in PowerShell a
 - **Carry on from what's open,** such as `open the first video` or `add a tree`.
 - **Do several steps from one request,** such as `open Notepad, write buy milk and save it as shopping`.
 - **Ask what you meant** when it isn't sure. Pick an answer, or type your own.
-- **Look up names it doesn't know.** Only the name goes to a web search, and the model on your PC reads the results.
+- **Suggest real buttons** when it gets lost inside an app.
+- **Look things up** when it doesn't know a name, or how to do something in an app. The model on your PC reads the results.
 - **Remember how you like things opened,** from plain notes you write yourself or agree to.
 - **Use other models** from Hugging Face, including ones that ask you to accept terms first.
 
@@ -41,7 +42,7 @@ A small language model turns loose words into steps. A separate decision model p
 ## Good to know
 
 - **It's an early version run by small AI models.** It makes mistakes, so watch it when the result matters.
-- **One thing goes online by itself.** When you name something Caret doesn't know, it sends that name to Parallel's search service. You can turn this off during setup, or switch to Google in Settings.
+- **One thing goes online by itself.** When Caret doesn't know a name, or how to do something in an app, it searches with Parallel. It sends the name, or a "how to" made only of everyday words. You can turn this off during setup, or switch to Google in Settings.
 - **English only.** It recognizes risky buttons by their English names.
 - **Only NVIDIA graphics cards have been tested.** AMD and Intel cards should work, and Caret uses the processor if they don't.
 - **Drawing in Paint is an experiment.** It knows 19 pictures and can put them side by side. Anything else is made up by the language model, and usually comes out abstract.

@@ -71,7 +71,7 @@ Renaming, moving and copying files can be undone from the card right after the t
 
 ## What leaves your PC
 
-Caret has no telemetry, no account and no server of its own. Your screen contents, files and full requests are never sent to an AI service.
+Caret has no telemetry, no account and no server of its own. Your screen, your files and your history are never sent anywhere. Of your requests, only the words listed here are.
 
 | When | What is sent | Where |
 | --- | --- | --- |
@@ -80,6 +80,7 @@ Caret has no telemetry, no account and no server of its own. Your screen content
 | You add a Hugging Face token, or use a model with terms to accept | Your token, and the model's name | Hugging Face |
 | You name something Caret doesn't know | That name, without asking first | Parallel, or Google if you chose it. Nothing if web help is off |
 | You describe that name in your own words, such as `the video editor` | The name and your description, without asking first | The same service. Nothing if web help is off |
+| You ask for something in an app and Caret can't tell how | `how to`, what you asked for and the app's name, without asking first. Only if every word is on a list of everyday words | The same service. Nothing if web help is off |
 | You ask for a website or a search | The address or search words | That site, in your browser |
 | You click **Search in my browser** or **Show how online**, or answer with something like `google it` | The words Caret showed you | Google, in your browser |
 
@@ -93,7 +94,7 @@ Change it under **Settings > Privacy**.
 
 | Choice | How it works | What to know |
 | --- | --- | --- |
-| **Parallel** (default) | Sends the name to Parallel's search service | Parallel may use search words for training. See its [terms](https://parallel.ai/customer-terms) and [privacy policy](https://parallel.ai/privacy-policy). It isn't clear that its terms cover apps like this one, so access could stop |
+| **Parallel** (default) | Sends the words to Parallel's search service | Parallel may use search words for training. See its [terms](https://parallel.ai/customer-terms) and [privacy policy](https://parallel.ai/privacy-policy). It isn't clear that its terms cover apps like this one, so access could stop |
 | **Google** | Reads a normal results page in a hidden window, without your Google account or cookies | Google doesn't allow automated searches and may show a robot check. Caret then stops, and doesn't try to get past it |
 | **Off** | Caret never searches by itself | It asks you what you meant |
 
@@ -101,9 +102,17 @@ The card shows each search while it runs:
 
 ![A card saying Searching the web for “obs”, with a Stop button](images/searching.png)
 
-**What can be sent:** the unknown name from your request, at most 60 characters. If you answer Caret's question by describing it, such as `the video editor`, it searches once more for the name and your description together. That makes two searches at most. Parallel also gets a fixed phrase asking what the name is, and Caret's version number.
+**What can be sent:** the unknown name from your request, at most 60 characters. If you answer Caret's question by describing it, such as `the video editor`, it searches once more for the name and your description together. That makes two searches at most for a name.
 
-**What is never sent:** the rest of your request, window titles, screen text, file contents, history or your notes.
+When you ask for something inside an app and Caret can't tell how, it may also search for `how to`, what you asked for, and the app's name, such as `how to make it black and white in Photos`. It does that only when:
+
+- there are at most 10 words, and every one is on a fixed list of everyday words in [`lookup.py`](../src/caret/lookup.py). A name, a number, "my" or any other word means nothing is sent;
+- the app is installed on your PC, or is a website Caret knows by name, such as Gmail. In a browser, Caret reads that name from the window's title, and sends nothing else from it;
+- **Ask before searching** and **Ask before every step** are both off, or super user mode is on. Otherwise Caret suggests buttons without searching.
+
+Parallel also gets a fixed phrase saying what to find, and Caret's version number.
+
+**What is never sent:** the rest of your request, the rest of a window's title, screen text, screenshots, file contents, history or your notes.
 
 **Names that are held back:**
 
@@ -115,7 +124,7 @@ The card shows each search while it runs:
 
 These rules look at how the words are written. **A private name that looks like an app name can still be sent.** Turn on **Ask before searching** to see the words first (super user mode skips this), or turn web help off.
 
-**What comes back is treated as untrusted.** It can help word a question, and nothing more. It can't become a step by itself, save a note, skip an approval or turn on super user mode. An answer based on it can only open or search for something, and only after you pick it or type words that match it. Describing a name never opens your browser by itself. The text appears in **Activity** until Caret closes, so you can see what was used.
+**What comes back is treated as untrusted.** It can help word a question, and nothing more. It can't become a step by itself, save a note, skip an approval or turn on super user mode. An answer based on it can only open something, search for something, or use a button that's on your screen, and only after you pick it or type words that match it. A risky button still needs its own yes. Describing a name never opens your browser by itself. The text appears in **Activity** until Caret closes, so you can see what was used.
 
 ### The models
 

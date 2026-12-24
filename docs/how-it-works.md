@@ -12,7 +12,7 @@ flowchart TB
   App --> Agent["<b>agent.py</b><br/>runs the task: steps, permissions, approvals, questions"]
 
   subgraph Think["Suggests, and never acts"]
-    Planner["<b>planner.py</b><br/>loose words to steps, then checks them"]
+    Planner["<b>planner.py</b><br/>steps, questions and what to try next"]
     Picker["<b>picker.py</b><br/>which button or field to use"]
     Runtime["<b>runtime.py</b><br/>starts llama.cpp and talks to it"]
     Planner -->|language model| Runtime
@@ -21,14 +21,14 @@ flowchart TB
 
   subgraph Do["Acts, and has no AI"]
     Actions["<b>actions.py</b><br/>files, apps, websites, settings"]
-    Screen["<b>screen.py</b><br/>reads windows"]
-    Hands["<b>hands.py</b><br/>clicks and types"]
+    Screen["<b>screen.py</b><br/>reads windows, and Paint's canvas"]
+    Hands["<b>hands.py</b><br/>clicks, types and draws"]
   end
 
   Agent --> Think
   Agent --> Do
   Agent --> Store["<b>store.py</b> and <b>memory.py</b><br/>settings, permissions, history and notes"]
-  Agent -.->|"a name it doesn't know"| Lookup["<b>lookup.py</b><br/>web help, if it's on"]
+  Agent -.->|"a name, or how to do something"| Lookup["<b>lookup.py</b><br/>web help, if it's on"]
 ```
 
 Everything here runs on your PC. `agent.py` is the orchestrator, and it's ordinary Python: a model never calls a tool, starts a step or talks to the other model. It gets a question, gives an answer, and `agent.py` decides what to do with it.
@@ -59,10 +59,10 @@ There are two, and they do different jobs.
 
 | | Language model | Decision model |
 | --- | --- | --- |
-| **Job** | Turns loose wording into steps, and words Caret's questions | Chooses which button or field to use, and matches everyday words to a Windows setting |
+| **Job** | Turns loose wording into steps, words Caret's questions, suggests what to try next in an app, and makes up drawings | Chooses which button or field to use, says when a step is finished, and matches everyday words to a Windows setting |
 | **Example** | `jot down buy milk` becomes `open Notepad`, `write buy milk` | Picks **Reply** from the controls in your mail app |
-| **What it sees** | Your request, any hints about it, and the names of your installed apps | Your request, the window's title and the controls in it |
-| **What it returns** | A short list of steps | One choice from the list it was given |
+| **What it sees** | Your request and the one before it, any hints, the window's title, the names of your installed apps, and the controls when it suggests one. In Paint, your drawing if you ask for more detail | Your request, the window's title and the controls in it |
+| **What it returns** | A short list of steps, or a suggestion | One choice from the list it was given |
 | **Code** | `planner.py` | `picker.py` |
 
 Both run on your PC with [llama.cpp](https://github.com/ggml-org/llama.cpp), in a separate process that only Caret can talk to. *(`runtime.py`, `models.py`)*
@@ -99,20 +99,24 @@ Caret then asks what you meant. When it had to interpret a short request, and th
 
 ### Choosing what to click
 
-Caret reads the window through Windows' accessibility interface, the one screen readers use. It gets a list such as `Button "Reply"` or `Edit "Subject"`. It takes no pictures of your screen.
+Caret reads the window through Windows' accessibility interface, the one screen readers use. It gets a list such as `Button "Reply"` or `Edit "Subject"`. It takes no pictures of the window. [Paint](#drawing-in-paint) is the only exception.
 
-If you name a control exactly, as in `click Reply`, no model is used. Otherwise the decision model answers three short questions: is the request clear, is the right control on this screen, and which one is it? It can only pick from the list, so it can't invent a button. Caret then checks that the control hasn't changed, and asks you first if its name suggests a risk, such as **Send** or **Pay**.
+If you name a control exactly, as in `click Reply`, or count it, as in `open the first video`, no model is used. Otherwise the decision model answers three short questions: is the request clear, is the right control on this screen, and which one is it? It can only pick from the list, so it can't invent a button. Caret then checks that the control hasn't changed, and asks you first if its name suggests a risk, such as **Send** or **Pay**.
 
-Some steps need several actions. After each one, Caret reads the window again and decides what comes next. It asks you what to do when:
+**When it can't tell which control you mean,** it doesn't leave you to work out the name. If every word is an everyday one, it first [searches for how to do it](#when-it-doesnt-understand). Then the language model picks up to three controls from the ones on screen, or says that none of them help, and you choose. Caret starts with your choice and carries on until the step is done.
+
+Some steps need several actions. After each one, Caret reads the window again. The decision model says whether the step is finished, and if it isn't, the language model suggests what to try next. If that goes nowhere, the decision model gets one try. Caret asks you what to do when:
 
 - nothing it tried changed what's on screen;
 - one step has taken 12 actions or 2 minutes.
 
-The card says what was done and what wasn't. You can let it try again, open a web search that shows how, or stop there.
+The card says what was done and what wasn't, and may suggest a control to try. You can pick it, let Caret try again, open a web search that shows how, or stop there.
 
 ### Drawing in Paint
 
-`draw a duck` opens Paint and draws with the mouse. Caret has 18 pictures built in: duck, cat, dog, house, tree, sun, car, fish, flower, smiley, boat, snowman, person, star, heart, circle, square and triangle. For anything else the language model describes the shapes, and **the result is rough**. Caret only draws on an empty picture. Moving the mouse or switching windows stops it. *(`drawing.py`)*
+`draw a duck` opens Paint and draws with the mouse. Caret has 19 pictures built in: duck, cat, dog, house, tree, sun, car, traffic light, fish, flower, smiley, boat, snowman, person, star, heart, circle, square and triangle. It can put several side by side, as in `draw a car at a traffic signal`. For anything else the language model describes the shapes, and **the result is rough**. Moving the mouse or switching windows stops it. *(`drawing.py`)*
+
+Caret takes a screenshot of the canvas to find an empty part, and draws there. If you ask it to `add more detail`, the language model looks at the screenshot and suggests what to add. Screenshots stay in memory, and are never saved or sent. *(`screen.py`, `runtime.py`)*
 
 ## When it doesn't understand
 
@@ -127,6 +131,8 @@ The request is `open davinci`, and no app or site on this PC has that name.
 ![Caret asking what you meant by davinci](images/question.png)
 
 If the word can't be sent, or web help is off, Caret asks what you meant without searching.
+
+**How to do something.** Inside an app, Caret may search for `how to remind me about this tomorrow in Gmail`. Nobody approves that search, so the rule is strict: every word must be on a fixed list of everyday words in `lookup.py`, and the app must be one that's installed, or a well-known website. The results only help the language model choose which controls to offer. Those always come from the screen, you make the choice, and a risky one still needs a yes.
 
 ## Learning what you prefer
 

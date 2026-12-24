@@ -107,6 +107,9 @@ class Task:
         self.asked = 0
         self.original = self.own = " ".join(self.request.split())  # `own` grows with the user's answers
         self.unknown = self.described = ""  # the name Caret looked up, and that name with the user's description of it
+        self.lost: tuple[Window, str, list[Control]] | None = None  # where Caret couldn't tell which control was meant
+        self.start_with = ""  # the control the user picked when asked
+        self.read_up: dict[str, list[str]] = {}  # searches for how to do something, and what came back
         self.lesson: tuple[str, str] | None = None  # a note worth keeping, and the question to ask first
         self.notes = memory.for_model(self.original)
         self.waited, answer = 0.0, self.ask
@@ -171,7 +174,7 @@ class Task:
         self.unasked = False
         if error.answer:  # asked which one, they said something else
             return self._in_their_words(error.answer, str(error), error, unclear, {})
-        lost = bool(error.words and not error.name)  # inside an app, where only the user can help
+        lost = bool(error.words and not error.name)  # inside an app
         online, found, question, answers = self.web_help in lookup.SERVICES, [], str(error) if lost else "", []
         words = error.words if online and lost else lookup.sendable(error.words, self.described or self.original) if online and error.name and not self._is_file(error.words) else ""
         if not lost and words == self.unknown:  # looked up already
@@ -181,6 +184,12 @@ class Task:
             if not (found := self._look_up(error, words)):
                 question = f"I couldn't find out what “{words}” is. What did you mean?"
         self.from_web = self.from_web or bool(found)
+        likely = []
+        if lost and self.lost:
+            window, step, controls = self.lost
+            found = self._how_to(window, step)
+            if likely := self._likely(window, step, controls, found):
+                question = f"I'm not sure how to do that in {place(window)}. Is it one of these?"
         if not question:
             try:
                 question, answers = planner.clarify(self.models.write(), self.request, apps.allowed_names(), found, self.notes)
@@ -190,7 +199,7 @@ class Task:
             question, answers = good_question(question, self.unknown if found else ""), good_answers(self.request, [*everyday_answers(self.request), *answers], found)
         # Without a name to look up, it may be about the window the user was in.
         here = [(self.request, f"It's something in {app_name(self.window)}")] if self.window and not error.words else []
-        offered = dict([*((answer, answer[0].upper() + answer[1:]) for answer in answers), *here, *([("browser", "Search in my browser")] if words else [])])
+        offered = dict([*((answer, answer[0].upper() + answer[1:]) for answer in answers), *((f"click {name}", name) for name in likely), *here, *([("browser", "Search in my browser")] if words else [])])
         looked = ("Looked up", f"“{words}” with {lookup.SERVICES[self.web_help]}") if found else ("Words to send", words)
         choice = self._ask_meaning(question, [("You said", self.request), *([looked] if words else [])], list(offered.items()))
         if isinstance(choice, Typed):
@@ -214,6 +223,9 @@ class Task:
         if choice == "browser":
             self._search_browser(error, error.words)
         self.settled = True
+        if self.lost and error.words and not error.name:  # begin with that one, and carry on until the step is done
+            self.start_with = choice.removeprefix("click ")
+            return [self.lost[1]]
         if choice == self.request:  # it's about the window they were in
             return [choice]
         self.own += f" {choice}"  # they read this in full before picking it
@@ -237,7 +249,7 @@ class Task:
         # Part of a suggested web search isn't enough to open the browser, unless it's the whole name they are giving.
         whole = self.from_web and error.words.casefold() in text.casefold()
         fitting = [value for value, label in offered.items() if fits(text, label) and (whole or not error.name or not value.startswith("search "))]
-        if len(fitting) == 1 or (fitting and self.from_web):  # answers from the web can only open or search
+        if len(fitting) == 1 or (fitting and self.from_web and error.name):  # answers from the web can only open or search
             return self._picked(fitting[0], error, offered)
         if error.words and not error.name:
             return [f"click {text}"]
@@ -290,11 +302,36 @@ class Task:
                 self._search_browser(error, words)
             if choice != "look":
                 raise CannotDo(str(error)) from error
+        return self._search_web(words)
+
+    def _search_web(self, words: str) -> list[str]:
+        service = lookup.SERVICES[self.web_help]
         self.doing(f"Searching the web for “{words}”")
         found = lookup.look_up(words, self.web_help, self.stop)
         self._told(f"Searched the web for “{words}” with {service}", "Web", "\n".join(found) or "Nothing useful came back.")
         self._check()
         return found
+
+    def _how_to(self, window: Window, step: str) -> list[str]:
+        """What the web says about doing this here. Searches only when nothing private can be in the words, and never adds a question."""
+        asks_first = (self.ask_search or self.every_step) and not self._skip()
+        if self.web_help not in lookup.SERVICES or asks_first or not lookup.everyday(step) or place(window) not in {*apps.allowed_names(), website(window)}:
+            return []
+        words = how_to(window, step)
+        if words not in self.read_up:
+            self.read_up[words] = self._search_web(words)
+        return self.read_up[words]
+
+    def _likely(self, window: Window, step: str, controls: list[Control], found: list[str]) -> list[str]:
+        """Up to three controls to offer as answers. Web text can change which ones, but they are always on screen and the user picks."""
+        shown = [control for control in controls if control.kind not in {"Edit", "Document"} and 0 < len(control.name) <= 60]
+        names = list(dict.fromkeys(shown[index].name for index in shortlist(step, [control.describe() for control in shown])))
+        try:
+            names = planner.likely(self.models.write(), step, window.title, names, found) if names else []
+        except planner.ModelError:
+            names = []
+        self._check()
+        return names
 
     def _is_file(self, name: str) -> bool:
         try:
@@ -622,22 +659,27 @@ class Task:
             suggestion = self._next(window, step, controls, done, useless, used) if moved or not warned else None
             if suggestion is None:  # the other model gets one try, and after that the user decides
                 suggestion, moved = self._other_way(window, step, controls, done, useless, used), False
+                left = self._fresh(controls, useless, used)
                 if suggestion is None:
-                    self._unfinished(window, step, "I can't find anything else here that helps.", "")
+                    suggestion = self._unfinished(window, step, "I can't find anything else here that helps.", "", left)
                 elif warned:
-                    self._unfinished(window, step, "Nothing I tried changed what's on screen.", "Try another way")
+                    suggestion = self._unfinished(window, step, "Nothing I tried changed what's on screen.", "Try another way", left) or suggestion
             if suggestion[0] == "done":
                 self.said.append("I think that's finished, but please check.")
                 return
             warned = not moved
 
     def _first(self, window: Window, step: str, controls: list[Control]) -> int:
+        name, self.start_with = self.start_with, ""
+        if name and (picked := next((index for index, control in enumerate(controls) if control.name == name and control.kind not in {"Edit", "Document"}), None)) is not None:
+            return picked
         choice = choose(self.models.decide(), step, window.title, [control.describe() for control in controls])
         self._check()
+        self.lost = window, step, controls
         if choice.kind == "ask":
-            raise Confused("I'm not sure which item you mean. What is it called on screen?", f"how to {step} in {app_name(window)}")
+            raise Confused("I'm not sure which item you mean. What is it called on screen?", how_to(window, step))
         if choice.index is None:
-            raise Confused(f"I couldn't find that in {app_name(window)}. Try naming the button or field you can see.", f"how to {step} in {app_name(window)}")
+            raise Confused(f"I couldn't find that in {app_name(window)}. Try naming the button or field you can see.", how_to(window, step))
         return choice.index
 
     def _fresh(self, controls: list[Control], useless: list[str], used: set) -> list[Control]:
@@ -699,19 +741,25 @@ class Task:
         """Seconds so far, without the time spent waiting for the user."""
         return time.monotonic() - self.waited
 
-    def _unfinished(self, window: Window, step: str, why: str, again: str) -> None:
-        """Says what was done and what is missing, and lets the user choose. Returns only if they want Caret to carry on."""
-        done, words = " ".join(self.said[-4:]), f"how to {step} in {app_name(window)}"
+    def _unfinished(self, window: Window, step: str, why: str, again: str, left: list[Control] = ()) -> tuple[str, str, Control] | None:
+        """Says what was done and what is missing, and lets the user choose. Returns only if they want Caret to carry on, with
+        the control they picked, if any."""
+        done, words = " ".join(self.said[-4:]), how_to(window, step)
+        likely = self._likely(window, step, left, self._how_to(window, step)) if left else []
         online = self.web_help in lookup.SERVICES
         facts = [("Done", done or "Nothing yet"), ("Not done", step), *([("Words to search", words)] if online else [])]
-        answers = [*([("again", again)] if again else []), *([("online", "Show how online")] if online else [])]
+        answers = [*((f"click {name}", f"Try “{name}”") for name in likely), *([("again", again)] if again else []), *([("online", "Show how online")] if online else [])]
         choice = self.ask(Ask(why, facts, answers, "Stop here")) if answers else "no"
         self._check()
+        if choice.removeprefix("click ") in likely:
+            control = next(control for control in left if control.name == choice.removeprefix("click "))
+            return "click", control.name, control
         if choice == "online":
             actions.web_search(words).run()
             self._told(f"Searched the web for “{words}”", "Browser", "")
         if choice != "again":
             raise CannotDo(f"I didn't finish “{step}”. {done}" + (" I opened a web search that may help." if choice == "online" else ""))
+        return None
 
     def _type(self, window: Window, step: str, text: str, where: str) -> None:
         self._from_user(text)
@@ -1078,6 +1126,21 @@ def _in_paint(window: Window) -> bool:
 
 def app_name(window: Window) -> str:
     return app_names(window)[0]
+
+
+def website(window: Window) -> str:
+    """The website in a browser's title, if it's one Caret knows by name, such as "Gmail"."""
+    if app_name(window).casefold() not in sites.BROWSERS:
+        return ""
+    return next((name for part in reversed(window.title.split(" - ")) if "." not in part and (name := sites.site(part)[0])), "")
+
+
+def place(window: Window) -> str:
+    return website(window) or app_name(window)
+
+
+def how_to(window: Window, step: str) -> str:
+    return f"how to {step} in {place(window)}"
 
 
 def app_names(window: Window) -> list[str]:
