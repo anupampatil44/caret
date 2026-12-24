@@ -299,6 +299,17 @@ def test_stop(task, registry):
     until(lambda: task.api._current is None)
 
 
+def test_an_answer_is_shown_in_full_and_never_saved(task, monkeypatch):
+    reply = "Your appointment is on Friday at 3 pm. " * 8 + "The end."
+    monkeypatch.setattr(app.Task, "run", lambda self: Result("done", reply, answer=True))
+    task.run()
+    task.bar.wait("App.state.current?.status === 'done'")
+    assert task.bar.text(".pill-answer").endswith("The end.") and "on this PC" in task.bar.text(".pill-detail")
+    until(lambda: store.HISTORY.exists())
+    saved = store.HISTORY.read_text(encoding="utf-8")
+    assert "Friday" not in saved and "Answers aren't saved" in saved
+
+
 def test_the_stop_button(task, monkeypatch):
     monkeypatch.setattr(app.Task, "run", lambda self: self.stop.wait(5) and app.Task.run.result)
     app.Task.run.result = Result("stopped", "Stopped.")

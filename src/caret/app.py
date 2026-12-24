@@ -163,10 +163,13 @@ class Api:
                         self._settings["web_help"], self._settings["ask_search"], self._doing, lambda: store.settings()["super_user"], self._just_done if time.time() - self._done_at < 600 else "")
             result = task.run()
             self._undo = result.undo
-            self._just_done, self._done_at = request if result.status == "done" else "", time.time()
+            if not result.answer:
+                self._just_done, self._done_at = request if result.status == "done" else "", time.time()
             seconds = round(time.time() - current["started"], 1)
-            current.update(status=result.status, message=result.message, seconds=seconds, ask=None, undo=bool(result.undo))
-            store.add_run({"id": current["id"], "at": datetime.now().astimezone().isoformat(timespec="seconds"), "task": request, "status": result.status, "message": result.message,
+            current.update(status=result.status, message=result.message, seconds=seconds, ask=None, undo=bool(result.undo), answer=result.answer)
+            # An answer can repeat a message or an amount from the screen, so it's shown once and never saved.
+            kept = "Answered on the card. Answers aren't saved." if result.answer else result.message
+            store.add_run({"id": current["id"], "at": datetime.now().astimezone().isoformat(timespec="seconds"), "task": request, "status": result.status, "message": kept,
                            "seconds": seconds, "waited": round(result.waited, 1), "thinking": round(runtime.LocalModel.thinking - thought, 1), "device": self._engine.runs_on(), "steps": current["steps"]})
         except Exception:
             log.exception("task failed")

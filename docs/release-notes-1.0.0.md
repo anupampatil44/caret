@@ -2,7 +2,7 @@
 
 I vibe-coded this for fun, as a proof of concept, after seeing OpenAI's Skydive and not wanting to pay for it. I don't know how actively I'll work on it, so feel free to fork it and run with the idea.
 
-![Asked for a colour like a carrot and a snowman in a car, Caret opens Paint, picks orange and draws one](https://raw.githubusercontent.com/anupampatil44/caret/v1.0.0/docs/images/snowman.gif)
+![Asked for a colour like a carrot and a snowman in a car, Caret opens Paint, picks orange and draws one](https://github.com/anupampatil44/caret/raw/v1.0.0/docs/images/snowman.gif)
 
 <sub>A real run using both models, sped up. The pointer was added afterwards.</sub>
 

@@ -14,14 +14,16 @@ flowchart TB
   subgraph Think["Suggests, and never acts"]
     Planner["<b>planner.py</b><br/>steps, questions and what to try next"]
     Picker["<b>picker.py</b><br/>which button or field to use"]
+    Sight["<b>sight.py</b><br/>finds things in a screenshot"]
     Runtime["<b>runtime.py</b><br/>starts llama.cpp and talks to it"]
     Planner -->|language model| Runtime
     Picker -->|decision model| Runtime
+    Sight -->|language model| Runtime
   end
 
   subgraph Do["Acts, and has no AI"]
     Actions["<b>actions.py</b><br/>files, apps, websites, settings"]
-    Screen["<b>screen.py</b><br/>reads windows, and Paint's canvas"]
+    Screen["<b>screen.py</b><br/>reads and pictures windows"]
     Hands["<b>hands.py</b><br/>clicks, types and draws"]
   end
 
@@ -59,9 +61,9 @@ There are two, and they do different jobs.
 
 | | Language model | Decision model |
 | --- | --- | --- |
-| **Job** | Turns loose wording into steps, words Caret's questions, suggests what to try next in an app, and makes up drawings | Chooses which button or field to use, says when a step is finished, and matches everyday words to a Windows setting |
+| **Job** | Turns loose wording into steps, words Caret's questions, suggests what to try next in an app, looks at screenshots, answers questions, and makes up drawings | Chooses which button or field to use, says when a step is finished, and matches everyday words to a Windows setting |
 | **Example** | `jot down buy milk` becomes `open Notepad`, `write buy milk` | Picks **Reply** from the controls in your mail app |
-| **What it sees** | Your request and the one before it, any hints, the window's title, the names of your installed apps, and the controls when it suggests one. In Paint, your drawing if you ask for more detail | Your request, the window's title and the controls in it |
+| **What it sees** | Your request and the one before it, any hints, the window's title, the names of your installed apps, and the controls when it suggests one. A screenshot of the window when it looks for something, and its text too when it answers a question | Your request, the window's title and the controls in it |
 | **What it returns** | A short list of steps, or a suggestion | One choice from the list it was given |
 | **Code** | `planner.py` | `picker.py` |
 
@@ -99,9 +101,18 @@ Caret then asks what you meant. When it had to interpret a short request, and th
 
 ### Choosing what to click
 
-Caret reads the window through Windows' accessibility interface, the one screen readers use. It gets a list such as `Button "Reply"` or `Edit "Subject"`. It takes no pictures of the window. [Paint](#drawing-in-paint) is the only exception.
+Caret reads the window through Windows' accessibility interface, the one screen readers use. It gets a list such as `Button "Reply"` or `Edit "Subject"`, and where each one is.
 
 If you name a control exactly, as in `click Reply`, or count it, as in `open the first video`, no model is used. Otherwise the decision model answers three short questions: is the request clear, is the right control on this screen, and which one is it? It can only pick from the list, so it can't invent a button. Caret then checks that the control hasn't changed, and asks you first if its name suggests a risk, such as **Send** or **Pay**.
+
+**It also looks.** Unless you named or counted the control, the language model gets a picture of the window too, with a number on every control, and says which number fits. *(`sight.py`)*
+
+- **Why numbers?** Asked to point at things in a test picture, the model was right 10 times out of 19. Asked for a number, with the names listed as well, it got 18 of 20. The two misses were counting, which code now does.
+- **Icons without a name** are shown to it one at a time, and it says what each one is. That worked for 12 of 12 test icons. All together in one picture, it mixed them up.
+- **Who wins?** If you described how something looks, as in `the yellow one`, the picture does. Otherwise the decision model does, and what the picture suggested is offered if you have to be asked.
+- **If it sees nothing that fits,** Caret asks instead of guessing. An icon without a name gets a second look before it's clicked.
+
+These tests used made-up pages, and the code was adjusted after seeing the mistakes, so expect real apps to be harder.
 
 **When it can't tell which control you mean,** it doesn't leave you to work out the name. If every word is an everyday one, it first [searches for how to do it](#when-it-doesnt-understand). Then the language model picks up to three controls from the ones on screen, or says that none of them help, and you choose. Caret starts with your choice and carries on until the step is done.
 
@@ -111,6 +122,14 @@ Some steps need several actions. After each one, Caret reads the window again. T
 - one step has taken 12 actions or 2 minutes.
 
 The card says what was done and what wasn't, and may suggest a control to try. You can pick it, let Caret try again, open a web search that shows how, or stop there.
+
+### Answering questions
+
+`what am I looking at?`, `when is my appointment?` and `this isn't working` get a written answer. Caret reads the text in the window, takes a picture of it, and gives both to the language model. *(`planner.py`, `screen.py`)*
+
+- **Nothing is clicked or typed.** If the answer isn't there, Caret may open an app or search the web, as with `who won the world cup`. It doesn't search for anything about "my" or "this".
+- **A vague message** such as `hmm` or `fix it` means "look at this". Caret looks for an error or something missing, and says what to try. If nothing looks wrong, it asks what you were trying to do.
+- **`hi`, `help` and `what can you do`** are answered without a model.
 
 ### Drawing in Paint
 
@@ -167,6 +186,7 @@ Caret's memory is a text file, `memory.txt`, with one note per line. You can edi
 | `memory.py` | Your notes, and what each one means |
 | `screen.py` | Reads windows and controls. It never clicks |
 | `hands.py` | Clicks, types and draws |
+| `sight.py` | Finds a control in a picture of the window |
 | `drawing.py` | The built-in pictures, and the checks on ones the language model describes |
 | `models.py` | Finds, downloads and checks models |
 | `account.py` | Keeps the Hugging Face token, for models with terms to accept |

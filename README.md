@@ -30,7 +30,7 @@ Most AI that uses a computer sends a screenshot to a big model in the cloud, get
 
 | | The usual API way | Caret |
 | --- | --- | --- |
-| **What the AI sees** | Screenshots or live video of your screen, sent to the cloud | A list of the buttons and fields, read on your PC. In Paint, [a screenshot too](#does-it-use-screenshots), which stays on your PC |
+| **What the AI sees** | Screenshots or live video of your screen, sent to the cloud | The names of buttons and fields, and [a screenshot](#does-it-use-screenshots) when names aren't enough. Both stay on your PC |
 | **How it picks a click** | One big model works out where to click | A decision model picks from a list of what's really there, so it can't invent a button |
 | **What it costs** | A subscription, or a bill per use | Electricity |
 | **Without internet** | Stops | Keeps working, apart from websites and looking up unknown names |
@@ -44,7 +44,7 @@ I was bored.
 
 I saw OpenAI's [Skydive](https://openai.com/index/meet-skydive/) and thought it was very cool. Then I saw [Freefall](https://github.com/walidboulanouar/freefall), an open-source version of the idea that works with any model. Also cool. I just didn't want a subscription or an API bill for asking my PC to open Notepad, so I wanted to see how far small local models could get.
 
-They're fast because they watch your screen as it changes. Skydive sends a [live video of your whole desktop](https://openai.com/index/meet-skydive/) to OpenAI's model, and Freefall streams your screen to the model you pick. No stopping for a screenshot after every click. Doing that with small models on my laptop seemed optimistic, so Caret reads the list of buttons instead. It's slower, and it can't see a game or a video, but nothing on your screen has to leave the room.
+They're fast because they watch your screen as it changes. Skydive sends a [live video of your whole desktop](https://openai.com/index/meet-skydive/) to OpenAI's model, and Freefall streams your screen to the model you pick. No stopping for a screenshot after every click. Doing that with small models on my laptop seemed optimistic, so Caret reads the list of buttons and takes a single screenshot when it needs one. It's slower, and it can't follow a game or a video as it plays, but nothing on your screen has to leave the room.
 
 It's Windows only because that's what I use (I like gaming, but I work full time and I'm usually too tired to play, so at least the graphics card gets some use).
 
@@ -61,7 +61,8 @@ Probably not very actively. I vibe-coded it for fun, as a proof of concept. If y
 ## What it does
 
 - Opens apps and websites, handles files, changes Windows settings, and clicks and types in other apps.
-- Reads the names of buttons and fields the way a screen reader does. In Paint it also [works from screenshots](#does-it-use-screenshots), which never leave your PC.
+- Reads the names of buttons and fields the way a screen reader does, and [looks at the window](#does-it-use-screenshots) for things names can't tell it, such as `the yellow one`.
+- Answers questions about what's in front of you, such as `what does this error mean?`, without clicking anything. `hmm` works too.
 - Follows on from what you just did. Ask for `open the first video` on a YouTube results page, or `add a tree` to a drawing, and it carries on there.
 - Asks before it deletes, sends, buys, installs or signs in, unless you turn that off.
 - Asks what you meant when it isn't sure. Pick an answer or type your own.
@@ -92,7 +93,8 @@ You need 64-bit Windows 10 (version 1809 or newer) or Windows 11, and about 7 GB
 | **Apps** | `open Notepad, write buy milk and save it as shopping`<br>`open Calculator and work out 45 times 12` |
 | **Web** | `open my email in chrome`<br>`search youtube for lofi beats` |
 | **Windows** | `turn on dark mode`<br>`make it louder`<br>`check for updates` |
-| **Inside an app** | `click Archive`<br>`type "see you at noon" in the message field` |
+| **Inside an app** | `click Archive`<br>`click the gear icon`<br>`type "see you at noon" in the message field` |
+| **About what's on screen** | `what am I looking at?`<br>`when is my appointment?`<br>`this isn't working` |
 | **In Paint** | `draw a duck`<br>`draw a car at a traffic signal`<br>`add more detail` |
 | **In your own words** | `the wifi keeps dropping`<br>`jot down buy milk` |
 | **Things to remember** | `remember that my email is Gmail in Chrome`<br>`forget my email` |
@@ -103,7 +105,7 @@ There are two small models and a lot of ordinary Python.
 
 | Part | What it does |
 | --- | --- |
-| **Language model** (Gemma 4 E2B) | Turns loose wording into steps. `jot down buy milk` becomes `open Notepad`, then `write buy milk`. Inside an app, it suggests what to try next. It also makes up drawings, and looks at yours when you ask for more detail |
+| **Language model** (Gemma 4 E2B) | Turns loose wording into steps. `jot down buy milk` becomes `open Notepad`, then `write buy milk`. Inside an app, it suggests what to try next. It also looks at screenshots, answers questions about the window, and makes up drawings |
 | **Decision model** (OneJev 1.6 4B) | Picks which button or field to use from a list, and says when a step is finished |
 | **Python** | Runs the show. It checks what the models say, asks you when it should, does the clicking and typing, and checks the result |
 
@@ -115,9 +117,9 @@ flowchart LR
     Talker["<b>Language model</b>"]
     Picker["<b>Decision model</b>"]
     Apps["Your apps, files<br/>and Windows settings"]
-    Boss <-->|"<b>in:</b> your words, the window's title, your last request,<br/>and your drawing if you want more detail<br/><b>out:</b> steps, questions, what to try next"| Talker
+    Boss <-->|"<b>in:</b> your words, the window's title, your last request,<br/>and a screenshot when it has to look<br/><b>out:</b> steps, questions, answers, what to try next"| Talker
     Boss <-->|"<b>in:</b> a list of buttons and fields<br/><b>out:</b> one of them, or none"| Picker
-    Boss <-->|"<b>in:</b> clicks, typing, drawing, file changes<br/><b>out:</b> names of buttons and fields, a screenshot in Paint"| Apps
+    Boss <-->|"<b>in:</b> clicks, typing, drawing, file changes<br/><b>out:</b> names of buttons and fields, screenshots"| Apps
   end
   Boss <-.->|"<b>in:</b> a name, or a few everyday words<br/><b>out:</b> a few results. You can turn this off"| Web["Web search"]
 ```
@@ -167,7 +169,7 @@ flowchart TD
 flowchart TD
   R["Reads the buttons and fields<br/>in the window"] --> N{"Did you name it or count it?<br/><i>click Reply, open the first video</i>"}
   N -->|yes| H{"Is it a risky button?"}
-  N -->|no| P["Decision model picks one"]
+  N -->|no| P["Language model looks at a screenshot,<br/>decision model reads the names.<br/>Together they pick one"]
   P -->|"picked one"| H
   P -->|"none fits, or it's unclear"| L["Looks up how, if that's allowed.<br/>Language model suggests<br/>up to 3 buttons on screen"]
   L --> Q["You pick one,<br/>or type its name"]
@@ -184,12 +186,15 @@ flowchart TD
 
 ### Does it use screenshots?
 
-Only in Paint, for now. A drawing has no buttons to read, so Caret takes a screenshot of the canvas and uses it in two ways:
+Yes, in any app you let it use. They stay in memory on your PC, and are never saved or sent. Caret takes one:
 
-- **To find empty space,** so a new drawing doesn't land on top of yours. That's ordinary Python looking for blank areas.
-- **To see what you've drawn,** when you ask for `add more detail`. The language model looks at the picture and suggests what's missing.
+- **To find something you describe,** such as `click the gear icon` or `open the video with the car`.
+- **To answer a question** about what's in front of you, such as `what am I looking at?`. It reads the window's text as well.
+- **In Paint,** to find an empty spot to draw in, and to see what you've drawn when you ask for `add more detail`.
 
-Screenshots stay in memory on your PC, and are never saved or sent. Everywhere else Caret works from the names of things, which is quicker for small models and means they can't misread a button.
+A small model is bad at pointing. Asked where something was, it was right about half the time. So Caret, which already knows where every button is, puts a number on each one in the picture and asks "which number?". Icons with no name get a close-up each. The picture shows only the window you're working in, even if something else is covering it.
+
+If you name a button exactly or count, as in `open the second video`, no picture is needed. If Caret looks and can't see what you mean, it asks.
 
 [Follow one request from start to finish](docs/how-it-works.md), with the code behind each part.
 
@@ -247,7 +252,7 @@ Every site and service you reach also sees your IP address.
 | Choosing what to click | [OneJev 1.6 4B](https://huggingface.co/mradermacher/OneJev1.6-4B-GGUF), 2.7 GB | [OneJev 1.6 0.8B](https://huggingface.co/mradermacher/OneJev1.6-0.8B-GGUF), 0.8 GB |
 | Understanding requests | [Gemma 4 E2B](https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF), 3.1 GB | [Qwen3.5 2B](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF), 1.3 GB |
 
-Gemma also needs a 1 GB add-on to look at drawings. It runs on the processor, so it takes nothing from your graphics card.
+Gemma also needs a 1 GB add-on to look at screenshots. It uses the graphics card if there's room, as on my 8 GB one, where a look takes under a second. Otherwise it uses the processor, which takes about 3 seconds. The smaller Qwen model can't look at all, so with that one Caret goes by names and text.
 
 You don't need a graphics card, but it helps. On my laptop:
 
@@ -281,7 +286,8 @@ I'm marking my own homework here. These are small tests, written for this projec
 ### Known limits
 
 - It understands English only.
-- Games and some older apps give it very little to read, and it doesn't look at screenshots of them, so it can't do much there.
+- Games and some older apps have no buttons it can read. It can tell you what it sees there, but not click on it.
+- Answers come from a small model. It can miss something or get it wrong, so check anything that matters.
 - It has 19 simple drawings built in, such as a duck or a car, and can put them side by side. Anything else is a rough sketch, sometimes a very abstract one. "Add more detail" adds things from the same list, and its taste is questionable: it once parked a boat above a car.
 - It can't control apps running as administrator.
 - Vague requests about something on screen, such as "the old one", often end in a question.
