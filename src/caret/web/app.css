@@ -53,7 +53,7 @@ ol, ul { list-style: none; }
 h1 { font: 600 24px/1.25 "Segoe UI Variable Display", "Segoe UI", sans-serif; letter-spacing: -.01em; text-wrap: balance; }
 h2 { font-size: 14px; font-weight: 600; }
 h3 { font-size: 12px; font-weight: 600; color: var(--muted); }
-button, input, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .5; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -231,6 +231,25 @@ html:not(.has-keys) .with-keys, .has-keys .without-keys { display: none; }
 .job { padding: 13px 16px; }
 .job-text { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 9px; font-variant-numeric: tabular-nums; }
 progress { display: block; width: 100%; height: 6px; accent-color: var(--accent); }
+.memory { display: grid; gap: 10px; padding: 14px 16px; }
+.group-note + .memory { padding-top: 0; }
+.memory + .row { border-top: 1px solid var(--line); }
+.notes { display: block; width: 100%; min-height: 118px; padding: 9px 11px; line-height: 1.6; resize: vertical; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 6px; }
+.notes::placeholder { color: var(--muted); opacity: .8; }
+.note-actions { display: flex; align-items: center; justify-content: space-between; }
+.note-problem { display: flex; align-items: center; gap: 7px; color: var(--danger); }
+.examples { display: flex; flex-wrap: wrap; gap: 6px; }
+.example { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 10px; font-size: 13px; text-align: left; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.example:hover:not(:disabled) { border-color: var(--accent); }
+.example:disabled { opacity: .5; }
+.understood { display: grid; gap: 8px; max-height: 260px; overflow: auto; font-size: 13px; }
+.understood li { display: flex; gap: 8px; color: var(--accent); }
+.understood li > .icon { flex: none; margin-top: 2px; }
+.understood div { min-width: 0; overflow-wrap: anywhere; }
+.understood span { display: block; }
+.understood .note-line { color: var(--text); }
+.understood .is-bad { color: var(--danger); }
+.understood .is-old, .understood .is-old .note-line { color: var(--muted); }
 .model-error { justify-content: flex-start; gap: 8px; color: var(--danger); }
 .model-card { display: grid; gap: 10px; padding: 16px; border-top: 1px solid var(--line); background: var(--bg); }
 .model-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }

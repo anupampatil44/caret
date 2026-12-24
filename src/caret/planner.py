@@ -53,20 +53,27 @@ class Unsure(ModelError):
     """The model couldn't tell what was wanted, or its steps failed the checks."""
 
 
-def split(model: LocalModel, request: str, apps: Sequence[str] = ()) -> list[str]:
+def split(model: LocalModel, request: str, apps: Sequence[str] = (), notes: Sequence[str] = ()) -> list[str]:
     """The steps in order. Raises Unsure if there are none, or if they add or change something the user never said."""
     # The request comes last, so the model only has to read everything before it once.
     messages = [{"role": "system", "content": _RULES + (f"\n\nApps on this PC: {', '.join(apps)}" if apps else "")}]
     for asked, steps in _EXAMPLES:
         messages += [{"role": "user", "content": asked}, {"role": "assistant", "content": json.dumps({"steps": steps})}]
     try:
-        steps = json.loads(model.write([*messages, {"role": "user", "content": request}], _SHAPE))["steps"]
+        steps = json.loads(model.write([*messages, {"role": "user", "content": _noted(notes) + request}], _SHAPE))["steps"]
         steps = [" ".join(step.split()) for step in steps if step.strip()]
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise ModelError("Caret couldn't break that request into steps. Try asking for one thing at a time.") from error
     if not steps or invented(request, steps) or changed_meaning(request, steps):
+        if notes:  # they may have led the model astray
+            return split(model, request, apps)
         raise Unsure("I'm not sure what you'd like me to do, so I did nothing. Try saying it another way, or ask for one thing at a time.")
     return steps
+
+
+def _noted(notes: Sequence[str]) -> str:
+    """Goes right before the request, so everything before it stays the same and is read only once."""
+    return "(Good to know, but not part of the request: " + " ".join(notes) + ")\n" if notes else ""
 
 
 _ASK_RULES = """Someone asked their Windows PC for something Caret did not understand. Write one short question to find out what they meant, and up to 3 answers to pick from.
@@ -84,12 +91,12 @@ _ASK_SHAPE = {"type": "object", "properties": {"question": {"type": "string", "m
               "required": ["question", "answers"], "additionalProperties": False}
 
 
-def clarify(model: LocalModel, request: str, apps: Sequence[str], found: Sequence[str] = ()) -> tuple[str, list[str]]:
+def clarify(model: LocalModel, request: str, apps: Sequence[str], found: Sequence[str] = (), notes: Sequence[str] = ()) -> tuple[str, list[str]]:
     """A question and answers for the user to pick from. `found` is untrusted, so the caller must check every answer."""
     messages = [{"role": "system", "content": f"{_ASK_RULES}\n\nApps on this PC: {', '.join(apps)}"}]
     for asked, question, answers in _ASK_EXAMPLES:
         messages += [{"role": "user", "content": asked}, {"role": "assistant", "content": json.dumps({"question": question, "answers": answers})}]
-    text = f"Request: {request}" + ("\nFound on the web:\n" + "\n".join(f"- {line}" for line in found) if found else "")
+    text = _noted(notes) + f"Request: {request}" + ("\nFound on the web:\n" + "\n".join(f"- {line}" for line in found) if found else "")
     try:
         reply = json.loads(model.write([*messages, {"role": "user", "content": text}], _ASK_SHAPE))
         question, answers = " ".join(reply["question"].split()), [" ".join(answer.split()) for answer in reply["answers"]]

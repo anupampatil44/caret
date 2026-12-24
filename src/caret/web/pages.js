@@ -302,7 +302,7 @@ function jobNotice(app) {
 }
 
 function settingsPage(app) {
-  const { settings, startup } = app.state;
+  const { settings } = app.state;
   const askDelete = (confirmDelete) => { app.set({ confirmDelete }); document.querySelector(confirmDelete ? "[data-key=delete-cancel]" : "[data-key=delete]").focus(); };
   const themes = h("select", { "aria-label": "Theme", "data-key": "theme", onchange: (event) => app.setting("theme", event.target.value) },
     [["system", "Match Windows"], ["light", "Light"], ["dark", "Dark"]].map(([value, text]) => h("option", { value, selected: settings.theme === value }, text)));
@@ -313,7 +313,7 @@ function settingsPage(app) {
       row("Open Caret", "Works from any app. Click the keys to change them.", keyRecorder(app, "open_keys")),
       row("Stop everything", "Stops the current task at once. Click the keys to change them.", keyRecorder(app, "stop_keys")),
       row("Theme", null, themes),
-      row("Start with Windows", "Caret waits quietly in the tray.", toggle("Start with Windows", startup, (value) => app.api.set_startup(value), "startup"))),
+      startupRow(app)),
     group("Approvals",
       row("Ask before every step", settings.super_user ? "Has no effect while super user mode is on." : "Sending, buying, deleting, installing and signing in always need your approval.", toggle("Ask before every step", settings.every_step, (value) => app.setting("every_step", value), "every"))),
     memoryGroup(app),
@@ -340,29 +340,49 @@ function webHelpNote(app) {
   }[app.state.settings.web_help];
 }
 
-// One row per job, such as Web browser, with only the apps on this PC.
-function defaultRows(app) {
-  const { defaults } = app.state.settings;
-  return app.state.choices.map(({ kind, label, windows, apps }) => {
-    const saved = defaults[kind] || "", gone = saved && !app.state.apps.includes(saved);
-    const change = (name) => { const { [kind]: _, ...rest } = defaults; app.setting("defaults", name ? { ...rest, [kind]: name } : rest); };
-    return row(label, gone && `${saved} isn't installed any more, so Caret uses ${windows || "another app"}.`,
-      pick(label, [["", windows ? `Same as Windows (${windows})` : "No preference"], ...[...apps, ...(saved && !apps.includes(saved) ? [saved] : [])].map((name) => [name, name])], saved, change, `default-${kind}`));
-  });
+const EXAMPLES = ["My email is Gmail. Open it in Chrome.", "When I say notes I mean Sticky Notes.", "I listen to music on Spotify in the browser."];
+
+// The notes as plain text, and what Caret makes of each one.
+function memoryBox(app, clickable) {
+  const { state } = app, { notes } = state;
+  const changed = state.draft !== null && state.draft !== notes.text;
+  const edit = (text) => { if (state.draft === null) state.draftFrom = notes.text; state.draft = text; };
+  const box = h("textarea", { class: "notes", rows: "5", "aria-label": "What Caret should remember, one note per line", placeholder: EXAMPLES.join("\n"), value: state.draft ?? notes.text, "data-key": "notes", spellcheck: "false",
+    oninput: () => { edit(box.value); save.disabled = box.value === notes.text; } });
+  const save = button("Save", { kind: "primary", disabled: !changed, onClick: () => saveNotes(app), focusKey: "save-notes" });
+  const add = (line) => { edit([box.value.trimEnd(), line].filter(Boolean).join("\n")); app.render(); };
+  return h("div", { class: "memory" }, box,
+    clickable && h("div", { class: "examples" }, EXAMPLES.map((line) => h("button", { type: "button", class: "example", disabled: box.value.includes(line), onclick: () => add(line) }, icon("plus", 14), line))),
+    state.noteError && h("p", { class: "note-problem", role: "alert" }, icon("alert", 16), state.noteError),
+    changed && state.draftFrom !== notes.text && h("p", { class: "note-problem", role: "status" }, icon("alert", 16), "These notes were changed somewhere else since you started typing. Saving replaces that change."),
+    h("div", { class: "note-actions" }, h("button", { type: "button", class: "link", onclick: () => app.api.open_notes() }, "Open the file"), save),
+    notes.lines.length > 0 && h("ul", { class: "understood", "aria-label": "What Caret understood", "aria-live": "polite" }, notes.lines.map((note) => h("li", { class: note.problem ? "is-bad" : note.replaced ? "is-old" : null },
+      icon(note.problem ? "alert" : note.means && !note.replaced ? "check" : "info", 16),
+      h("div", null, h("span", { class: "note-line" }, note.text), h("span", null, note.replaced ? "Not used, because a later note says something else." : note.problem || (note.means ? `Understood as: ${note.means}` : "Used as a hint")))))));
+}
+
+async function saveNotes(app) {
+  const { draft } = app.state;
+  if (draft === null) return true;
+  const problem = await app.api.save_notes(draft);
+  // Keep what the user typed in the meantime.
+  if (!problem) app.state.notes = { ...app.state.notes, text: draft.split("\n").map((line) => line.trim()).filter(Boolean).join("\n"), lines: [] };
+  app.set({ noteError: problem, ...(!problem && app.state.draft === draft ? { draft: null } : {}) });
+  return !problem;
 }
 
 function memoryGroup(app) {
-  const { settings: { defaults, names, declined }, apps } = app.state;
-  const nothing = !Object.keys(defaults).length && !Object.keys(names).length && !declined.length;
-  const without = (name) => Object.fromEntries(Object.entries(names).filter(([key]) => key !== name));
-  return group("Memory", ...defaultRows(app),
-    ...Object.entries(names).map(([name, saved]) => row(`“My ${name}”`, !apps.includes(saved) && `${saved} isn't installed any more.`, h("div", { class: "row-buttons" },
-      pick(`What “my ${name}” means`, [...new Set([saved, ...apps])].map((item) => [item, item]), saved, (item) => app.setting("names", { ...names, [name]: item }), `name-${name}`),
-      button("Forget", { onClick: () => app.setting("names", without(name)) })))),
-    ...declined.map((item) => row(item[0] === "browser" ? `Not always ${item[1]} for websites` : `Not always ${item[1]} for “${item[0]}”`, "You said no, so Caret won't ask again.",
-      button("Forget", { onClick: () => app.setting("declined", declined.filter((other) => other !== item)) }))),
-    row("Forget everything", "Only these choices are remembered, and only on this PC. Caret never guesses them from your history.",
-      button("Forget", { kind: "danger", disabled: nothing, onClick: () => app.api.forget() })));
+  const { settings: { declined }, notes } = app.state;
+  return group("Memory", h("p", { class: "group-note" }, "Write what Caret should know, one note per line. Notes stay on this PC. They only help choose what to open, and never skip an approval."),
+    memoryBox(app),
+    declined.length > 0 && row("Offers you said no to", "Caret won't ask about these again.", button("Ask me again", { onClick: () => app.setting("declined", []) })),
+    row("Forget everything", "Removes every note from this PC.", button("Forget", { kind: "danger", disabled: !notes.text && !declined.length, onClick: () => { Object.assign(app.state, { draft: null, noteError: "" }); app.api.forget(); } })));
+}
+
+const TRAY = "Caret waits in the tray, next to the clock. Closing the window keeps it running. To stop it, right-click the tray icon and choose Quit.";
+
+function startupRow(app) {
+  return row("Start with Windows", TRAY, toggle("Start with Windows", app.state.startup, (value) => app.api.set_startup(value), "startup"));
 }
 
 // Shows a shortcut and changes it. What is being pressed lives in App.state, so a redraw in the middle loses nothing.
@@ -421,19 +441,21 @@ function setupWindow(app) {
         h("label", { class: "check" }, h("input", { type: "checkbox", checked: state.settings.web_help !== "off", "data-key": "setup-web", onchange: (event) => app.setting("web_help", event.target.checked ? "parallel" : "off") }), "Allow this")])),
     jobNotice(app),
     h("div", { class: "setup-actions" }, button(state.jobError ? "Try again" : "Download and set up", { kind: "primary", onClick: download, focusKey: "setup-next" }))];
-  const defaults = () => [h("h1", null, "Your defaults"),
-    h("p", null, state.installed ? "Which apps should Caret use? You can change these later in Settings." : "Which apps should Caret use? You can choose while the models download, and change these later in Settings."),
-    h("div", { class: "panel" }, defaultRows(app)),
+  const next = async () => { if (await saveNotes(app)) app.set({ chosen: true }); };
+  const remember = () => [h("h1", null, "What should Caret remember?"),
+    h("p", null, `Write how you like things opened, one note per line, or click an example. You can change this later in Settings${state.installed ? "." : ", and the download carries on meanwhile."}`),
+    h("div", { class: "panel" }, memoryBox(app, true)),
     jobNotice(app),
-    h("div", { class: "setup-actions" }, button(Object.keys(state.settings.defaults).length ? "Continue" : "Skip", { kind: "primary", onClick: () => app.set({ chosen: true }), focusKey: "setup-next" }))];
+    h("div", { class: "setup-actions" }, button("Skip", { onClick: () => app.set({ chosen: true, draft: null, noteError: "" }), focusKey: "setup-skip" }), button("Continue", { kind: "primary", onClick: next, focusKey: "setup-next" }))];
   const waiting = () => [h("h1", null, "Almost ready"), h("p", null, "Caret starts when the download finishes. You can close this window, and it carries on."), jobNotice(app)];
   const ready = () => [h("h1", null, "Caret is ready"),
     h("p", null, "Press this from any app to open it. Click it to choose another."),
     keyNotice(app),
     h("div", { class: "big-keys" }, keyRecorder(app, "open_keys")),
     h("p", null, state.card ? `It will use your ${state.card}, and the processor when the card is busy.` : "It will use your processor, so some decisions can take several seconds."),
+    h("div", { class: "panel" }, startupRow(app)),
     h("div", { class: "panel sample" }, icon("arrow"), h("span", null, state.suggestions[0])),
     h("div", { class: "setup-actions" }, button("Finish", { onClick: () => finish() }), button("Try this task", { kind: "primary", onClick: () => finish(state.suggestions[0]), focusKey: "setup-next" }))];
-  const body = !state.installed && !state.job ? intro : !state.chosen ? defaults : state.installed ? ready : waiting;
+  const body = !state.installed && !state.job ? intro : !state.chosen ? remember : state.installed ? ready : waiting;
   return h("main", { class: "setup" }, h("div", { class: "setup-top" }, logo(40)), h("div", { class: "setup-body" }, body()));
 }

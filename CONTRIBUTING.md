@@ -1,8 +1,10 @@
 # Contributing
 
-Bug reports, small fixes and test results from other PCs are all welcome. **Results from AMD and Intel graphics cards would help most**, because nobody has tested them yet.
+I made this for fun and I'm not sure how actively I'll work on it. **If you want to take it somewhere, fork it.** You don't need to ask.
 
-For anything big, please open an issue first so we can agree on the idea.
+Issues and pull requests are welcome too, but I may be slow to reply. Small fixes are the easiest to say yes to. Results from AMD and Intel graphics cards would be especially useful, because nobody has tested them yet.
+
+AI-written code is fine, since most of this is. Just read it and test it first.
 
 ## Set up
 
@@ -28,7 +30,7 @@ Please keep these true. If a change needs to bend one, say so clearly in the pul
 
 - **Models only suggest.** Approvals, permissions and limits live in ordinary code, never in a prompt.
 - **Risky actions ask first**, unless the user turned on super user mode, and what was shown is exactly what gets done.
-- **Text from the web and from other apps is untrusted.** It can't become a step, save a preference or skip an approval.
+- **Text from the web and from other apps is untrusted.** It can't become a step, save a note or skip an approval.
 - **Files stay safe.** Personal folders only, never replace, delete only to the Recycle Bin.
 - **Nothing new leaves the PC** without being listed in the README and the [privacy page](docs/privacy-and-safety.md).
 - **No telemetry.**
@@ -42,7 +44,7 @@ Please keep these true. If a change needs to bend one, say so clearly in the pul
 
 Two easy places to start in `src/caret`:
 
-- **A website or app name Caret should know:** `_SITES` and `_ONLINE` in `actions.py`.
+- **A website or app name Caret should know:** `SITES` and `ONLINE` in `sites.py`. Everyday words, such as "inbox", are in `EVERYDAY` there.
 - **A Windows setting it should open:** `PAGES` in `actions.py`.
 
 ## Pictures

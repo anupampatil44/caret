@@ -73,7 +73,7 @@ begin
   if Step = usPostUninstall then begin
     Data := ExpandConstant('{localappdata}\Caret');
     { A silent uninstall keeps it all, so nothing is lost without a person agreeing. }
-    if DirExists(Data) and not UninstallSilent and (MsgBox('Also delete the downloaded AI models, your settings and your history?' + #13#10#13#10 + Data,
+    if DirExists(Data) and not UninstallSilent and (MsgBox('Also delete the downloaded AI models, your settings, notes and history?' + #13#10#13#10 + Data,
         mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES) then begin
       DelTree(Data, True, True, True);
       { The Hugging Face token, if there is one. The name is NAME in account.py. }

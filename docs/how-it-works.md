@@ -4,6 +4,35 @@ This page follows one request from the moment you press Enter until it's done, a
 
 The main idea: **the AI models only suggest, and ordinary code decides.** That code chooses what is allowed, asks you when it should, does the work, and checks the result.
 
+## The parts
+
+```mermaid
+flowchart TB
+  You(["You"]) --> App["<b>app.py</b> and web/<br/>the bar, windows, shortcuts and tray"]
+  App --> Agent["<b>agent.py</b><br/>runs the task: steps, permissions, approvals, questions"]
+
+  subgraph Think["Suggests, and never acts"]
+    Planner["<b>planner.py</b><br/>loose words to steps, then checks them"]
+    Picker["<b>picker.py</b><br/>which button or field to use"]
+    Runtime["<b>runtime.py</b><br/>starts llama.cpp and talks to it"]
+    Planner -->|language model| Runtime
+    Picker -->|decision model| Runtime
+  end
+
+  subgraph Do["Acts, and has no AI"]
+    Actions["<b>actions.py</b><br/>files, apps, websites, settings"]
+    Screen["<b>screen.py</b><br/>reads windows"]
+    Hands["<b>hands.py</b><br/>clicks and types"]
+  end
+
+  Agent --> Think
+  Agent --> Do
+  Agent --> Store["<b>store.py</b> and <b>memory.py</b><br/>settings, permissions, history and notes"]
+  Agent -.->|"a name it doesn't know"| Lookup["<b>lookup.py</b><br/>web help, if it's on"]
+```
+
+Everything here runs on your PC. `agent.py` is the orchestrator, and it's ordinary Python: a model never calls a tool, starts a step or talks to the other model. It gets a question, gives an answer, and `agent.py` decides what to do with it.
+
 ## One request, start to finish
 
 The request is `open Notepad, write buy milk and save it as shopping`.
@@ -32,11 +61,29 @@ There are two, and they do different jobs.
 | --- | --- | --- |
 | **Job** | Turns loose wording into steps, and words Caret's questions | Chooses which button or field to use, and matches everyday words to a Windows setting |
 | **Example** | `jot down buy milk` becomes `open Notepad`, `write buy milk` | Picks **Reply** from the controls in your mail app |
-| **What it sees** | Your request and the names of your installed apps | Your request, the window's title and the controls in it |
+| **What it sees** | Your request, any hints about it, and the names of your installed apps | Your request, the window's title and the controls in it |
 | **What it returns** | A short list of steps | One choice from the list it was given |
 | **Code** | `planner.py` | `picker.py` |
 
 Both run on your PC with [llama.cpp](https://github.com/ggml-org/llama.cpp), in a separate process that only Caret can talk to. *(`runtime.py`, `models.py`)*
+
+### Why not one model for both?
+
+A language model answers by writing, so it can write about a button that doesn't exist. The decision model answers with one letter. For each question, Caret sends the task, the window and a lettered list, and reads the probability of every letter:
+
+```text
+Question: Which control should be used next to carry out the task?
+Options:
+A. Button "Reply"
+B. Button "Archive"
+C. Edit "Search mail"
+D. none of these controls helps
+E. stop and ask the user
+```
+
+The likeliest letter wins. If that's one of the last two, Caret doesn't click. A window with more than 20 controls is split into groups, and the best of each group meet in a final.
+
+The language model gets a different kind of limit: llama.cpp makes it answer in a fixed JSON shape, so Caret always receives a list of steps and not a chatty paragraph. The shape says nothing about whether the steps are right, which is why they're checked next.
 
 ### Checking the steps
 
@@ -45,7 +92,8 @@ The language model can be wrong, so its steps are thrown away if they:
 - add an action you didn't ask for, such as deleting or sending;
 - leave out one you did ask for;
 - mention a file, number or address that isn't in your request;
-- repeat themselves, or swap the two names in a rename.
+- repeat themselves, or swap the two names in a rename;
+- end at an empty browser or search page when you asked for something more.
 
 Caret then asks what you meant. When it had to interpret a short request, and the result would change a file or a Windows setting, an approval says it's Caret's best guess. Opening things doesn't need one, because opening the wrong app does no harm.
 
@@ -73,7 +121,19 @@ If the word can't be sent, or web help is off, Caret asks what you meant without
 
 ## Learning what you prefer
 
-If you say `open youtube in edge` and Edge isn't your usual browser, Caret offers to always use it. It works the same way when you explain what "my journal" means. Nothing is saved unless you choose **Always**. A **No** is remembered too, so you aren't asked again. Preferences are never learned from an answer that came from the web.
+Caret's memory is a text file, `memory.txt`, with one note per line. You can edit it in **Settings > Memory** or in any text editor, or say `remember that my email is Gmail in Chrome` and `forget my email`.
+
+**A note becomes a shortcut when it can.** From `My email is Gmail. Open it in Chrome.`, Caret works out that "email" means Gmail in Chrome. After that, `open my email` and `check my mail` open it at once, with no model. Plain rules read the note first. If they can't, the language model tries, using only words from your note. Either way, ordinary code checks the result: it must be an installed app that isn't off limits, or a website Caret knows or an `https` address, in a browser you have.
+
+**You can see what it understood.** The page lists each note with **Understood as**, **Used as a hint**, or the reason it can't be used. If two notes disagree, the last one counts.
+
+**What you say now always wins.** With that note, `open my email in edge` uses Edge, and `open outlook` opens Outlook.
+
+**Caret can suggest a note, but only you can save one.** When you answer **Which email do you use?**, or open a website in a browser that isn't your usual one, it shows the note it would add. Nothing is saved unless you choose **Always**. A **No** is remembered too. It never suggests a note from an answer that came from the web.
+
+**Notes can't do anything else.** They can't delete, send, run commands or skip an approval. The language model sees only hints that share a word with your request, up to 800 letters. If it then suggests a change you didn't mention, Caret asks you first.
+
+![Notes in Settings, and what Caret understood from each one](images/memory.png)
 
 ## Files
 
@@ -87,13 +147,15 @@ If you say `open youtube in edge` and Edge isn't your usual browser, Caret offer
 | `planner.py` | Instructions for the language model, and the checks on its answers |
 | `picker.py` | Questions for the decision model |
 | `lookup.py` | Web help: what may be sent, and the search |
-| `apps.py` | Finds installed apps, and the ones you prefer |
+| `apps.py` | Finds installed apps |
+| `sites.py` | Browsers, websites and everyday words such as "email" |
+| `memory.py` | Your notes, and what each one means |
 | `screen.py` | Reads windows and controls. It never clicks |
 | `hands.py` | Clicks and types |
 | `models.py` | Finds, downloads and checks models |
 | `account.py` | Keeps the Hugging Face token, for models with terms to accept |
 | `runtime.py` | Runs the models on the graphics card or processor |
-| `store.py` | Settings, permissions, preferences and history |
+| `store.py` | Settings, permissions and history |
 
 ## Next
 

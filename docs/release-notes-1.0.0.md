@@ -1,6 +1,10 @@
-**Tell your Windows PC what to do in plain words, and it works in the apps you already have.** The AI runs on your own PC, with no account, key or subscription. This is the first release.
+**Type what you want done on your Windows PC, and it does it.** It runs on small AI models on your own machine, with no account, API key or subscription.
 
-![A walkthrough of Caret, made from its real screens with sample data](https://raw.githubusercontent.com/anupampatil44/computer_use_model_playground/v1.0.0/docs/images/demo-dark.gif)
+I vibe-coded this for fun, as a proof of concept, after seeing OpenAI's Skydive and not wanting to pay for it. I don't know how actively I'll work on it, so feel free to fork it and run with the idea.
+
+![Asked to open Paint and draw a duck, Caret opens Paint and draws one](https://raw.githubusercontent.com/anupampatil44/computer_use_model_playground/v1.0.0/docs/images/duck.gif)
+
+<sub>A real run, sped up. The pointer was added afterwards.</sub>
 
 ## Install
 
@@ -15,12 +19,22 @@ To check your download, run `Get-FileHash Caret-Setup-1.0.0.exe` in PowerShell a
 
 ## What it can do
 
-- Work with files, folders, apps, websites, sound and Windows settings directly.
-- Click and type in other apps, without taking pictures of your screen.
-- Carry out several steps from one request, such as `open Notepad, write buy milk and save it as shopping`.
-- Ask what you meant when it isn't sure.
-- Ask first before it deletes, sends, buys, installs or signs in. You can turn this off with super user mode, at your own risk.
-- Remember your usual apps, but only after you say yes.
+- **Handle the simple things directly:** files, folders, apps, websites, sound and Windows settings.
+- **Click and type in other apps,** without taking pictures of your screen.
+- **Do several steps from one request,** such as `open Notepad, write buy milk and save it as shopping`.
+- **Ask what you meant** when it isn't sure. Pick an answer, or type your own.
+- **Remember how you like things opened,** from plain notes you write yourself or agree to.
+- **Use other models** from Hugging Face, including ones that ask you to accept terms first.
+
+## How it thinks
+
+A small language model turns loose words into steps. A separate decision model picks which button to press from a list, so it can't invent one. Ordinary code checks both, asks you when it should, and does the work. All of that runs on your PC. [See the diagrams](https://github.com/anupampatil44/computer_use_model_playground/blob/v1.0.0/README.md#how-it-works).
+
+## You stay in control
+
+- It asks first before it deletes, sends, buys, installs or signs in.
+- You choose which apps it may use, and can block any app completely.
+- Super user mode turns those questions off, at your own risk. It's off by default.
 
 ## Good to know
 
@@ -28,5 +42,6 @@ To check your download, run `Get-FileHash Caret-Setup-1.0.0.exe` in PowerShell a
 - **One thing goes online by itself.** When you name something Caret doesn't know, it sends that name to Parallel's search service. You can turn this off during setup, or switch to Google in Settings.
 - **English only.** It recognizes risky buttons by their English names.
 - **Only NVIDIA graphics cards have been tested.** AMD and Intel cards should work, and Caret uses the processor if they don't.
+- **Drawing in Paint is an experiment.** It knows 18 pictures. Anything else comes out abstract.
 
 [Guide](https://github.com/anupampatil44/computer_use_model_playground/blob/v1.0.0/README.md) · [Privacy and safety](https://github.com/anupampatil44/computer_use_model_playground/blob/v1.0.0/docs/privacy-and-safety.md) · [Results](https://github.com/anupampatil44/computer_use_model_playground/blob/v1.0.0/docs/models-and-benchmarks.md) · [Help](https://github.com/anupampatil44/computer_use_model_playground/blob/v1.0.0/docs/faq.md)

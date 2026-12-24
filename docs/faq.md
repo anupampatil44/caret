@@ -30,13 +30,27 @@ Setup needs the internet once. After that, everything works offline except web h
 
 ### How do I update or remove it?
 
-To update, run the newer installer. Your settings, history and models stay. To remove Caret, use **Settings > Apps > Installed apps** in Windows. It asks whether to delete your models, settings and history too.
+To update, run the newer installer. Your settings, history and models stay. To remove Caret, use **Settings > Apps > Installed apps** in Windows. It asks whether to delete your models, settings, notes and history too.
 
 ## Using Caret
 
 ### The shortcut does nothing
 
 Another app may already use it. Open Caret from the Start menu or the tray and look at **Settings**: a warning appears if a shortcut isn't working. Click the keys there and press new ones. Two of Ctrl, Alt and Shift with almost any key works, and so does Ctrl+Space. If the keys can't be used, Caret says why next to the button and keeps the old ones. **Reset** brings the default back. If your usual keys are taken at startup, Caret tries two spare pairs by itself, so check there which one it's using.
+
+### It opens the wrong email, browser or app
+
+Tell it once. Open **Settings > Memory** and write a note such as `My email is Gmail. Open it in Chrome.`, or type `remember that my email is Gmail in Chrome` in the bar. The page shows what Caret understood, so you can reword a note it got wrong.
+
+### How do I keep it running, or stop it?
+
+Caret waits in the tray, next to the clock. Closing the window keeps it running, so the shortcut still works. To stop it, right-click the tray icon and choose **Quit**. Windows may hide the icon behind the small arrow.
+
+To have it ready after you sign in, turn on **Start with Windows** in **Settings**, or on the last page of setup.
+
+### The bar opens as a blank box
+
+Caret checks that the bar was really drawn each time it opens, and loads it again if not. If you still see a blank box, please [report it](#reporting-a-problem) with `caret.log`, which notes each time this happens.
 
 ### Caret says it couldn't find an app
 
@@ -103,7 +117,7 @@ No. It takes no pictures of your screen. It reads the names of buttons, fields a
 
 ### What does it remember?
 
-Your settings, your default apps, and a history of what you asked. [Here is where it's kept and how to delete it](privacy-and-safety.md#what-is-stored-and-where).
+Your settings, the notes you write or agree to in **Settings > Memory**, and a history of what you asked. Notes are never sent to a web search. [Here is where it's kept and how to delete it](privacy-and-safety.md#what-is-stored-and-where).
 
 ## Reporting a problem
 

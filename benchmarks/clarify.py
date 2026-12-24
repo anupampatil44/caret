@@ -15,9 +15,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from vague import APPS  # noqa: E402
+from vague import APPS, use_notes  # noqa: E402
 
-from caret import apps, lookup, planner, store  # noqa: E402
+from caret import apps, lookup, memory, planner  # noqa: E402
 from caret.agent import good_answers, good_question  # noqa: E402
 from caret.models import FOLDER, PLANNER  # noqa: E402
 from caret.runtime import LocalModel, ModelError  # noqa: E402
@@ -66,12 +66,13 @@ if __name__ == "__main__":
     parser.add_argument("models", nargs="*", default=[PLANNER.file], help="files in Caret's models folder")
     parser.add_argument("--processor", action="store_true", help="don't use the graphics card")
     parser.add_argument("--live", action="store_true", help="search with Parallel instead of the made-up results. Sends the ten names below")
+    parser.add_argument("--notes", action="store_true", help="as if the user had saved ten notes")
     parser.add_argument("--show", action="store_true", help="print every question")
     options = parser.parse_args()
     installed = tuple(apps.App(name, name) for name in APPS)
     apps.load_apps = lambda: installed
     apps.windows_default = lambda kind: None
-    store.SETTINGS = Path("no saved settings")
+    use_notes(options.notes)
     if options.live:
         for words in FOUND:
             FOUND[words] = lookup.look_up(words, "parallel", threading.Event())
@@ -84,7 +85,7 @@ if __name__ == "__main__":
                 started = time.perf_counter()
                 try:
                     found = FOUND[words] if words else []
-                    question, answers = planner.clarify(model, request, APPS, found) if found or not words else ("", [])
+                    question, answers = planner.clarify(model, request, APPS, found, memory.for_model(request)) if found or not words else ("", [])
                     question, answers = good_question(question, words if found else ""), good_answers(request, answers, found)
                 except ModelError as error:
                     question, answers = str(error), []

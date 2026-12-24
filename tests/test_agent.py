@@ -3,7 +3,7 @@ import threading
 
 import pytest
 
-from caret import actions, agent, apps, store
+from caret import actions, agent, apps, memory, store
 from caret.agent import Task, arithmetic, recipe
 from caret.hands import HandsError, parse_keys
 from caret.picker import Choice
@@ -281,10 +281,10 @@ def test_ask_before_every_step_covers_searching(desk):
 def test_a_browser_is_remembered_only_after_a_yes(desk, pc, monkeypatch):
     monkeypatch.setattr(apps, "load_apps", lambda: (apps.App("Google Chrome", "Chrome"), apps.App("Microsoft Edge", "MSEdge")))
     title = "Always use Google Chrome for websites?"
-    assert run("open youtube in chrome", Brain(), ["no"])[1] == [title] and store.settings()["defaults"] == {}
+    assert run("open youtube in chrome", Brain(), ["no"])[1] == [title] and memory.lines() == []
     assert run("open youtube in chrome", Brain())[1] == []  # a no is final
     store.save("declined", [])
-    assert run("open youtube in chrome", Brain(), ["yes"])[1] == [title] and store.settings()["defaults"] == {"browser": "Google Chrome"}
+    assert run("open youtube in chrome", Brain(), ["yes"])[1] == [title] and memory.lines() == ["Always use Google Chrome for websites."]
     assert run("open youtube in chrome", Brain())[1] == []
     monkeypatch.setattr(actions.os, "startfile", lambda target, arguments="": pc.append((target, arguments)))
     run("open youtube", Brain())
@@ -302,14 +302,14 @@ def test_stop_is_not_a_no(desk, pc, monkeypatch):
 def test_a_personal_name_is_remembered_and_then_used(desk, pc):
     brain = Brain(answers=["open Paint"])
     result, asked = run("open my journal", brain, ["open Paint", "yes"])
-    assert result.status == "done" and asked == ["Which one?", "Always open Paint for “journal”?"] and store.settings()["names"] == {"journal": "Paint"}
+    assert result.status == "done" and asked == ["Which one?", "Always open Paint for “journal”?"] and memory.lines() == ["When I say journal I mean Paint."]
     assert run("open my journal", brain)[1] == [] and pc == ["Paint", "Paint"]
 
 
 def test_picking_a_notes_app_sets_the_notes_app(desk, pc, monkeypatch):
     monkeypatch.setattr(apps, "load_apps", lambda: (apps.App("Sticky Notes", "s"), apps.App("Release Notes", "r")))
     assert run("open my notes", Brain(), ["Sticky Notes", "yes"])[1][1] == "Always open Sticky Notes for “notes”?"
-    assert store.settings()["defaults"] == {"notes": "Sticky Notes"} and run("open my notes", Brain())[1] == []
+    assert memory.lines() == ["My notes are in Sticky Notes."] and run("open my notes", Brain())[1] == []
 
 
 def test_web_text_never_creates_a_preference(desk, pc, web, monkeypatch):
@@ -317,21 +317,21 @@ def test_web_text_never_creates_a_preference(desk, pc, web, monkeypatch):
     result, asked = run("open my journal", Brain(answers=["open Paint", "search google for journal"]), ["search google for journal"], **ONLINE)
     assert web and result.status == "done" and len(asked) == 1
     task = Task("open my journal", None, Brain(), None, None, None, None, threading.Event())
-    task.from_web, task.lesson = True, ("journal", "Paint")
+    task.from_web, task.lesson = True, ("When I say journal I mean Paint.", "Always?")
     task._learn("")  # would fail if it asked
-    assert store.settings() == store.DEFAULTS
+    assert store.settings() == store.DEFAULTS and memory.lines() == []
 
 
 def test_a_preference_skips_no_approval_or_permission(desk, pc):
-    store.save("names", {"journal": "PowerShell"})
+    memory.save("When I say journal I mean PowerShell")
     assert run("open my journal", Brain(), ["no"])[0].status == "stopped" and pc == []
-    store.save("names", {"journal": "Paint"})
+    memory.save("When I say journal I mean Paint")
     assert run("open my journal", Brain(), ["no"], every_step=True)[0].status == "stopped" and pc == []
 
 
 def test_the_users_app_replaces_the_models_pick_but_not_a_named_one(desk, pc, monkeypatch):
     monkeypatch.setattr(apps, "load_apps", lambda: tuple(apps.App(name, name) for name in ("Notepad", "Obsidian", "Paint")))
-    store.save("defaults", {"notes": "Obsidian"})
+    memory.save("My notes are in Obsidian")
     run("something to write with", Brain(steps=["open Notepad"]))
     run("get notepad going", Brain(steps=["open Notepad"]))
     run("something to draw with", Brain(steps=["open Paint"]))

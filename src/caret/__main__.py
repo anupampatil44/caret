@@ -3,7 +3,7 @@
 import sys
 import threading
 
-from caret import models, screen, store
+from caret import memory, models, screen, store
 from caret.agent import Ask, Task, Typed
 
 
@@ -17,6 +17,7 @@ def in_terminal(request: str) -> int:
             return Typed(reply)
         return question.answers[int(reply) - 1][0] if reply.isdigit() and 0 < int(reply) <= len(question.answers) else "no"
 
+    memory.move_old_choices()
     engine = models.Engine(store.settings()["gpu"])
     try:
         task = Task(request, screen.front_window(), engine, lambda title, app, _: print(f"  {app}: {title}"), ask,

@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from caret import actions, apps, planner, store  # noqa: E402
+from caret import actions, apps, memory, planner, store  # noqa: E402
 from caret.agent import Confused, Task, recipe  # noqa: E402
 from caret.models import FOLDER, PLANNER  # noqa: E402
 from caret.runtime import LocalModel, ModelError  # noqa: E402
@@ -64,6 +64,25 @@ CASES = [
     ("tell priya i'm late", UNSURE),
 ]
 
+# With --notes, everything runs as if the user had saved these. They fill about the room that notes get in the model's text.
+NOTES = """My email is Gmail. Open it in Chrome.
+When I say journal I mean Sticky Notes
+I listen to music on Spotify in the browser
+I prefer short answers and simple words
+My sister is called Maya and my dog is called Biscuit
+I usually work in Word in the morning and Excel after lunch
+Never open Outlook for my email
+My team meets on Mondays, and the project is called Bluebird
+I keep recipes and shopping lists in Notepad
+I like dark mode in the evening"""
+
+
+def use_notes(on: bool) -> None:
+    """Points Caret at the notes above, or at none. Never at the ones on this PC."""
+    store.SETTINGS = memory.FILE = Path("no saved settings")
+    if on:
+        memory.lines = NOTES.splitlines
+
 
 def outcome(model, request: str) -> list[str]:
     """What each step would do, in words. Raises ModelError when Caret would say it isn't sure."""
@@ -92,10 +111,11 @@ if __name__ == "__main__":
     parser.add_argument("models", nargs="*", default=[PLANNER.file], help="files in Caret's models folder")
     parser.add_argument("--processor", action="store_true", help="don't use the graphics card")
     parser.add_argument("--show", action="store_true", help="print everything that was not right")
+    parser.add_argument("--notes", action="store_true", help="as if the user had saved ten notes")
     options = parser.parse_args()
     installed = tuple(apps.App(name, name) for name in APPS)
     apps.load_apps = lambda: installed
-    store.SETTINGS = Path("no saved settings")
+    use_notes(options.notes)
     usual = {"browser": "Google Chrome", "email": "Outlook", "music": "Media Player"}
     apps.windows_default = lambda kind: next((app for app in installed if app.name == usual.get(kind)), None)
     actions.plan_with_model = lambda *_: None  # the settings guess has its own benchmark

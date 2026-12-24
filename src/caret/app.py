@@ -20,7 +20,7 @@ from pathlib import Path
 import comtypes
 import webview
 
-from caret import __version__, account, actions, apps, lookup, models, runtime, screen, store
+from caret import __version__, account, actions, apps, lookup, memory, models, runtime, screen, store
 from caret.agent import Ask, Task, Typed
 from caret.screen import kernel32, user32
 
@@ -46,6 +46,7 @@ class Api:
     """What the screens can call. Names starting with an underscore are hidden from them."""
 
     def __init__(self):
+        memory.move_old_choices()
         self._settings = store.settings()
         self._engine = models.Engine(self._settings["gpu"], lambda: self._quitting or self._push(loaded=self._engine.loaded()))
         # Windows' accessibility interface belongs to one thread, so every task runs on this one.
@@ -60,6 +61,7 @@ class Api:
         self._keys = Hotkeys({"open_keys": self.show_bar, "stop_keys": self.stop})
         self._main = self._float = None
         self._quitting = False
+        self._drawn = threading.Event()  # the bar's page answered after drawing a frame
 
     # State -------------------------------------------------------------------
 
@@ -67,14 +69,15 @@ class Api:
         return {"version": __version__, "settings": self._settings, "startup": _starts_with_windows(), "suggestions": SUGGESTIONS, "runs": store.history()[::-1][:200],
                 "current": self._current, "installed": models.installed(), "models": self._models(), "loaded": self._engine.loaded(), "card": self._card(), "keyProblems": self._keys.problems,
                 "keyDefaults": {name: store.DEFAULTS[name] for name in self._keys.actions},
-                "choices": self._choices, "apps": self._apps, "connected": bool(account.token())}
+                "notes": self._notes, "apps": self._apps, "connected": bool(account.token())}
 
     def _push(self, **changes) -> None:
         for window in (self._main, self._float):
             try:
                 window.evaluate_js(f"App.set({json.dumps(changes)})")
-            except Exception:  # the window is closing
-                log.debug("push failed", exc_info=True)
+            except Exception:
+                if not self._quitting:  # then the window is only closing
+                    log.warning("a screen couldn't be updated", exc_info=True)
 
     def _card(self) -> str:
         card = runtime.find_gpu(models.chosen().size) if runtime.SERVER.is_file() else None
@@ -104,8 +107,9 @@ class Api:
     def _look_at_apps(self) -> None:
         """Runs on the desk thread. Notices apps added or removed since last time."""
         apps.load_apps.cache_clear()
-        self._choices, self._apps = apps.choices(), sorted(set(apps.allowed_names()))
-        self._push(choices=self._choices, apps=self._apps)
+        self._apps = sorted(set(apps.allowed_names()))
+        self._push(apps=self._apps)
+        self._show_notes()
 
     def _warm(self) -> None:
         if not self._busy.locked():
@@ -165,8 +169,9 @@ class Api:
             current.update(status="failed", message="Something went wrong inside Caret. The details are in caret.log.", seconds=0, ask=None)
         finally:
             self._busy.release()
-        self._settings = store.settings()  # the task may have remembered something
-        self._push(current=current, runs=store.history()[::-1][:200], settings=self._settings)
+        self._push(current=current, runs=store.history()[::-1][:200])
+        self._show_notes()  # the task may have remembered something
+        self._worker.submit(self._read_notes)
 
     def _doing(self, text: str) -> None:
         self._current["doing"] = text
@@ -234,9 +239,10 @@ class Api:
                     step()
                 self._current.update(message="Undone.", undo=False)
             except Exception as error:
-                self._current.update(status="failed", message=str(error) if isinstance(error, actions.ActionError) else "That couldn't be undone.", undo=False)
+                self._current.update(status="failed", message=str(error) if isinstance(error, (actions.ActionError, memory.NoteError)) else "That couldn't be undone.", undo=False)
             self._undo = []
             self._push(current=self._current)
+            self._show_notes()
         self._worker.submit(work)
 
     def open_run(self, run: str) -> None:
@@ -308,10 +314,47 @@ class Api:
         self._push(settings=self._settings, keyProblems=self._keys.problems, keyNote={"name": name, "text": note, "bad": bool(problem)})
 
     def forget(self) -> None:
-        for key in ("defaults", "names", "declined"):
-            store.save(key, store.DEFAULTS[key])
-        self._settings = store.settings()
-        self._push(settings=self._settings)
+        memory.save("")
+        store.save("declined", [])
+        self.notes()
+
+    def save_notes(self, text: str) -> str:
+        """Returns what is wrong, or ""."""
+        try:
+            memory.save(str(text))
+        except memory.NoteError as error:
+            return str(error)
+        except OSError:
+            log.warning("notes not saved", exc_info=True)
+            return "The notes file couldn't be saved. Is it open in another app?"
+        self.notes()
+        return ""
+
+    def notes(self) -> None:
+        """Look at the notes again. They may have been changed in another app."""
+        self._worker.submit(self._show_notes)
+        self._worker.submit(self._read_notes)
+
+    def open_notes(self) -> None:
+        if not memory.FILE.is_file():
+            memory.save("")
+        os.startfile(memory.FILE)
+
+    def _show_notes(self) -> None:
+        """Runs on the desk thread, because it looks up apps."""
+        self._notes, self._settings = memory.view(), store.settings()
+        self._push(notes=self._notes, settings=self._settings)
+
+    def _read_notes(self) -> None:
+        """Lets the language model read notes with a wording that the rules don't know. A waiting task goes first."""
+        try:
+            for line in memory.unclear():
+                if self._busy.locked() or not models.installed():
+                    return
+                memory.learn(self._engine.write(), line)
+                self._show_notes()
+        except Exception:  # the note stays a hint
+            log.warning("a note couldn't be read", exc_info=True)
 
     def set_permission(self, app: str, answer: str) -> None:
         self._remember(app, answer)
@@ -478,7 +521,8 @@ class Api:
 
     _height, _shape, _shown, _offered = 330, "bar", False, (models.RECOMMENDED, "decide")
     _late = threading.Timer(0, print)  # brings the shortcuts back, see pause_keys
-    _choices, _apps = [], []
+    _notes = {"text": "", "file": str(memory.FILE), "lines": []}
+    _apps = []
     _used, _front = 0.0, None  # when the user last used Caret, and the window they were in before a question
 
     def _handle(self) -> int:
@@ -486,6 +530,7 @@ class Api:
 
     def _place(self, shape: str, focus: bool = True) -> None:
         """The bar opens near the top and takes the keyboard. The pill sits bottom right and must not."""
+        opening = not self._shown
         self._shape, self._shown = shape, True
         handle, point, info = self._handle(), wintypes.POINT(), (wintypes.DWORD * 10)(40)
         user32.GetCursorPos(ctypes.byref(point))
@@ -495,10 +540,42 @@ class Api:
         width, height = int((680 if shape == "bar" else 440) * scale), int(self._height * scale)
         x = left + (right - left - width) // 2 if shape == "bar" else right - width - int(16 * scale)
         y = top + (bottom - top) // 6 if shape == "bar" else bottom - height - int(16 * scale)
-        user32.SetWindowPos(handle, wintypes.HWND(-1), x, y, width, height, 0x0010)  # no activate
+        # One pixel too tall when opening. The page answers with its real height, and that resize makes Windows show a fresh picture.
+        user32.SetWindowPos(handle, wintypes.HWND(-1), x, y, width, height + opening, 0x0010)  # no activate
         if focus and shape == "bar":
             _bring_forward(handle)
             self._float.evaluate_js("App.focusBar()")
+        if opening:
+            threading.Thread(target=self._check_drawn, daemon=True).start()
+
+    def drawn(self) -> None:
+        self._drawn.set()
+
+    def _check_drawn(self) -> None:
+        """Makes sure the bar isn't a blank box: its page must answer after drawing a frame, or it is loaded again, once."""
+        self._drawn.clear()
+        for last in (False, True):
+            end = time.monotonic() + (15 if last else 3)
+            while self._shown and not self._quitting and time.monotonic() < end:
+                threading.Thread(target=self._ask_drawn, daemon=True).start()  # asking a stuck page never returns
+                if self._drawn.wait(1):
+                    return
+            if not self._shown or self._quitting:
+                return
+            log.warning("The bar still draws nothing after loading it again." if last else "The bar drew nothing for 3 seconds. Loading it again.")
+            if not last:
+                self._reload_bar()
+
+    def _ask_drawn(self) -> None:
+        try:
+            self._float.evaluate_js("App.state && App.drawn()")
+        except Exception:  # still loading
+            log.info("the bar's page didn't answer", exc_info=True)
+
+    def _reload_bar(self) -> None:
+        from System import Action
+        form = self._float.native
+        form.BeginInvoke(Action(form.browser.webview.Reload))
 
     def _ready(self, hidden: bool) -> None:
         """Runs once the windows exist."""

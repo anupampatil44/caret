@@ -7,7 +7,7 @@ Which models Caret uses, what they were compared with, how well they did, and ho
 ## How to read these numbers
 
 - Everything was measured on **one laptop** with an NVIDIA RTX 4060 (8 GB) on 23 December 2026, using the scripts in [`benchmarks`](../benchmarks).
-- The tests are **small, and we wrote them ourselves**. They show what to expect from Caret. They don't rank these models in general.
+- The tests are **small, and were written for this project**. They show what to expect from Caret. They don't rank these models in general.
 - **A difference of one or two cases means nothing.** The same Gemma model got 28 of 34 on the graphics card and 26 on the processor.
 - **The language scores are flattering.** The instructions were improved after seeing mistakes on these same requests, mostly while using Gemma and Qwen. Expect new requests to do somewhat worse.
 - AMD and Intel graphics cards haven't been tested.
@@ -50,6 +50,21 @@ Some of these were made to be asked in another way, and may do better in their o
 **Why Gemma?** Qwen3.5 4B and Nanbeige scored about the same or slightly higher. But OneJev already takes 2.9 GB of the card, and Gemma needs about half as much as either of them. It's also quicker without a graphics card: about 1.8 s per request, compared with 3.4 s for Qwen3.5 4B. If you have a card with room to spare, Qwen3.5 4B is worth trying.
 
 **With real search results**, Gemma's questions did worse: 13 and 12 of 18 in two runs, compared with 14 with made-up ones. The code that cleans up the results changed between those two runs, and real results change by themselves too.
+
+## Everyday requests
+
+These are requests such as `open my email in chrome`, `check my calendar` or `gmail chrome`, with some typos. "Right" also counts asking **Which email do you use?**, because people really do use different ones. Caret should handle them without a model.
+
+| | Right | Unsure | Wrong |
+| --- | --- | --- | --- |
+| 42 requests, before this was built, with Gemma | 14 | 18 | 10 |
+| The same 42 now, without a model | 42 | 0 | 0 |
+| 20 more, written after the code, first try | 14 | 6 | 0 |
+| The same 20 after a fix | 20 | 0 | 0 |
+
+The third row is the fairest guess at how it does with wordings it hasn't seen.
+
+**Do saved notes confuse the language model?** They did at first. With ten notes in front of every request, **Steps** fell from 28 to 24 right. Caret now sends only hints that share a word with the request. With the same ten notes, **Vague** is 33 / 1 / 2, **Steps** is 28 / 4 / 2 and **Questions** is 14 of 18, about the same as without notes.
 
 ## Other tests
 
@@ -108,6 +123,7 @@ Set up the project as in [Contributing](../CONTRIBUTING.md), and let Caret downl
 | Command | What it tests | Good to know |
 | --- | --- | --- |
 | `python benchmarks/picker.py` | Choosing what to click | |
+| `python benchmarks/everyday.py` | Everyday requests | `--no-model` needs no download |
 | `python benchmarks/vague.py` | Vague requests | |
 | `python benchmarks/steps.py` | Requests with several steps | |
 | `python benchmarks/clarify.py` | Questions | `--live` sends ten app names to Parallel |
@@ -116,7 +132,7 @@ Set up the project as in [Contributing](../CONTRIBUTING.md), and let Caret downl
 | `python benchmarks/devices.py` | Speed of each graphics card and the processor | |
 | `python benchmarks/live.py` | Whole tasks in real apps | **Moves windows and types on your PC** |
 
-Add `--processor` to leave the graphics card out, except with `devices.py`. The first four also take model files, given by their place in Caret's models folder:
+Add `--processor` to leave the graphics card out, except with `devices.py`. Add `--notes` to the everyday, vague, steps and questions tests to run them with ten saved notes. All but the last three also take model files, given by their place in Caret's models folder:
 
 ```powershell
 .venv\Scripts\python benchmarks\steps.py --show added\unsloth--Qwen3.5-4B-GGUF\Qwen3.5-4B-Q4_K_M.gguf

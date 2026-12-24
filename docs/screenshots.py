@@ -33,12 +33,13 @@ RUNS = [
     run(3, "delete old-draft.txt", "stopped", 3.1, "Stopped. Nothing more will happen.", []),
     run(2, "turn on dark mode", "done", 0.3, "Windows is now in dark mode.", [{"title": "Windows is now in dark mode.", "app": "Settings", "at": 0.3}]),
 ]
+NOTES = [("My email is Gmail. Open it in Chrome.", "email → Gmail in Chrome", ""), ("When I say journal I mean Sticky Notes.", "journal → Sticky Notes", ""),
+         ("I listen to music on Spotify in the browser.", "music → Spotify in your browser", ""), ("I like short answers.", "", "")]
 STATE = {
-    "version": __version__, "settings": {**store.DEFAULTS, "ready": True, "defaults": {"browser": "Google Chrome"}, "names": {"journal": "Sticky Notes"}}, "startup": True, "suggestions": SUGGESTIONS, "runs": RUNS, "current": None, "installed": True, "card": CARD, "keyProblems": [],
-    "keyDefaults": {name: store.DEFAULTS[name] for name in ("open_keys", "stop_keys")},
+    "version": __version__, "settings": {**store.DEFAULTS, "ready": True}, "startup": True, "suggestions": SUGGESTIONS, "runs": RUNS, "current": None, "installed": True, "card": CARD, "keyProblems": [],
+    "keyDefaults": {name: store.DEFAULTS[name] for name in ("open_keys", "stop_keys")}, "loaded": None, "connected": False,
     "apps": ["Google Chrome", "Microsoft Edge", "Outlook", "Media Player", "Spotify", "Notepad", "Sticky Notes"],
-    "choices": [{"kind": "browser", "label": "Web browser", "windows": "Microsoft Edge", "apps": ["Google Chrome", "Microsoft Edge"]}, {"kind": "email", "label": "Email", "windows": "Outlook", "apps": ["Outlook"]},
-                {"kind": "music", "label": "Music", "windows": "Media Player", "apps": ["Media Player", "Spotify"]}, {"kind": "notes", "label": "Notes", "windows": "", "apps": ["Notepad", "Sticky Notes"]}],
+    "notes": {"text": "\n".join(text for text, *_ in NOTES), "file": "", "lines": [{"text": text, "means": means, "problem": problem, "replaced": False} for text, means, problem in NOTES]},
     "models": [{"id": source.sha256, "job": job, "name": source.repo, "file": source.file, "size": source.size, "license": source.license, "used": source == models.DEFAULT[job], "here": True,
                 "kind": "recommended" if source == models.DEFAULT[job] else "smaller"} for job in models.DEFAULT for source in (models.DEFAULT[job], models.SMALLER[job])],
 }
@@ -46,6 +47,7 @@ CARD_SHOWN = {"text": "unsloth/Qwen3.5-4B-GGUF", "name": "unsloth/Qwen3.5-4B-GGU
               "updated": "2026-03-02", "license": "apache-2.0", "problem": "", "advice": "", "files": [{"id": "1", "file": "Qwen3.5-4B-Q4_K_M.gguf", "size": 2740937888, "room": CARD}]}
 
 FRESH = {**store.DEFAULTS}
+EMPTY = {"text": "", "file": "", "lines": []}
 
 
 def asking(task, title, facts, answers, no="No", box=False):
@@ -56,11 +58,12 @@ def asking(task, title, facts, answers, no="No", box=False):
 SCENES = [
     ("home", "main", 1040, 640, {}),
     ("models", "main", 1040, 1040, {"page": "models", "found": {"write": CARD_SHOWN}}),
-    ("settings", "main", 1040, 1190, {"page": "settings"}),
+    ("settings", "main", 1040, 1370, {"page": "settings"}),
+    ("memory", "main", 1040, 640, {"page": "settings"}),
     ("welcome", "main", 1040, 720, {"installed": False, "settings": {**FRESH, "theme": "dark"}}),
-    ("defaults", "main", 1040, 720, {"installed": False, "job": {"title": "Downloading Caret's models", "done": 1.62e9, "total": 5.96e9}, "settings": {**FRESH, "theme": "dark"}}),
+    ("notes", "main", 1040, 720, {"installed": False, "notes": EMPTY, "job": {"title": "Downloading Caret's models", "done": 1.62e9, "total": 5.96e9}, "settings": {**FRESH, "theme": "dark"}}),
     ("searching", "float", 500, 60, {"current": {"id": "9", "task": "open obs", "status": "working", "doing": "Searching the web for “obs”", "steps": [], "message": "", "ask": None, "undo": False}}),
-    ("remember", "float", 500, 190, asking("open youtube in chrome", "Always use Google Chrome for websites?", [["Done", "Opened youtube.com in Chrome."], ["Change it later", "Settings, Memory"]], [["yes", "Always"]])),
+    ("remember", "float", 500, 216, asking("open my email in chrome", "Always open Gmail in Chrome for “email”?", [["Done", "Opened Gmail in Chrome."], ["Saves this note", "My email is Gmail. Open it in Chrome."], ["Change it later", "Settings, Memory"]], [["yes", "Always"]])),
     ("bar", "float", 680, 412, {}),
     ("approval", "float", 500, 190, asking("delete old-draft.txt", "Move old-draft.txt to the Recycle Bin?", [["Where", r"In C:\Users\you\Documents"], ["Why ask", "This removes the file."]], [["yes", "Allow"]])),
     ("question", "float", 500, 372, asking("open davinci", "Did you mean DaVinci Resolve?", [["You said", "open davinci"], ["Looked up", "“davinci” with Parallel"]],
@@ -102,5 +105,6 @@ if __name__ == "__main__":
                 changes["current"]["started"] = time.time()  # so the clock shows only a second or two
             for theme in ("dark", "light") if name in BOTH else ("dark",):
                 target = DOCS / "images" / f"{name}{'-light' if theme == 'light' else ''}.png"
-                take(temporary, page(changes, theme), name, view, width, height, 1.5, target)
+                then = "[...document.querySelectorAll('h2')].find((title) => title.textContent === 'Memory').scrollIntoView();" if name == "memory" else ""
+                take(temporary, page(changes, theme, then), name, view, width, height, 1.5, target)
                 print(target)

@@ -80,7 +80,7 @@ Caret has no telemetry, no account and no server of its own. Your screen content
 | You name something Caret doesn't know | That name, without asking first | Parallel, or Google if you chose it. Nothing if web help is off |
 | You ask for a website or a search | The address or search words | That site, in your browser |
 | You click **Search in my browser** | The words Caret showed you | Google, in your browser |
-| You type a description of a name Caret looked up, such as `the video editor` | The name and what you typed | Google, in your browser |
+| You describe a name Caret looked up, such as `the video editor` | The name and what you typed, without asking first | The same search service |
 
 Every site and service you reach also sees your IP address.
 
@@ -102,7 +102,7 @@ The card shows each search while it runs:
 
 **What can be sent:** the unknown name from your request, at most 60 characters, and one search per request. Parallel also gets a fixed phrase asking what the name is, and Caret's version number.
 
-**What is never sent:** the rest of your request, window titles, screen text, file contents, history or saved preferences.
+**What is never sent:** the rest of your request, window titles, screen text, file contents, history or your notes.
 
 **Names that are held back:**
 
@@ -114,7 +114,7 @@ The card shows each search while it runs:
 
 These rules look at how the words are written. **A private name that looks like an app name can still be sent.** Turn on **Ask before searching** to see the words first (super user mode skips this), or turn web help off.
 
-**What comes back is treated as untrusted.** It can help word a question, and nothing more. It can't become a step by itself, save a preference, skip an approval or turn on super user mode. An answer based on it can only open or search for something, and only after you pick it or type words that match it. The text appears in **Activity** until Caret closes, so you can see what was used.
+**What comes back is treated as untrusted.** It can help word a question, and nothing more. It can't become a step by itself, save a note, skip an approval or turn on super user mode. An answer based on it can only open or search for something, and only after you pick it or type words that match it. The text appears in **Activity** until Caret closes, so you can see what was used.
 
 ### The models
 
@@ -134,7 +134,8 @@ Everything except a [Hugging Face token](#your-hugging-face-token) is in `%LOCAL
 
 | Item | What's in it |
 | --- | --- |
-| `settings.json` | Settings, app permissions, your default apps and what your own names mean |
+| `settings.json` | Settings, app permissions, how Caret read your notes, and offers you said no to |
+| `memory.txt` | Your notes, as plain text |
 | `history.jsonl` | Each request as you typed it, its steps, result and time, and the graphics card or processor used |
 | `models.json` | Which models you chose |
 | `models\`, `runtime\` | The AI models and the program that runs them |
@@ -151,7 +152,7 @@ Each history entry carries a fingerprint of the one before, so an edited entry, 
 | To delete | Do this |
 | --- | --- |
 | History | **Settings > Privacy > Delete history** |
-| Default apps and remembered names | **Settings > Memory**, one at a time or **Forget everything** |
+| Notes | **Settings > Memory**: delete a line and save, or choose **Forget everything** |
 | A model you added | **Models > Remove** |
 | Everything | Uninstall from **Settings > Apps > Installed apps** in Windows, and answer **Yes** when asked about models, settings and history. You can also quit Caret and delete the folder above |
 

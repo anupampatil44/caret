@@ -6,7 +6,7 @@ import threading
 import pytest
 from test_agent import ONLINE, WINDOW, Brain, desk, pc, web  # noqa: F401  (fixtures)
 
-from caret import actions, agent, planner, store
+from caret import actions, agent, memory, planner, store
 from caret.agent import Ask, Task, Typed, fits, is_command, opening_with
 from caret.app import Api
 from caret.picker import Choice
@@ -50,9 +50,10 @@ def test_without_a_good_suggestion_there_is_only_the_question_and_the_box(desk, 
 def test_a_detail_completes_the_request(desk, pc, monkeypatch):  # noqa: F811
     monkeypatch.setattr(actions.os, "startfile", lambda target, arguments="": pc.append((target, arguments)))
     monkeypatch.setattr(planner, "split", lambda *_: (_ for _ in ()).throw(planner.Unsure("Not sure.")))
-    result, (asked,), told = talk("open my email in chrome", Brain(question="Which email do you use?"), Typed("Gmail."))
+    result, asked, told = talk("open my email in chrome", Brain(), Typed("Gmail."), "yes")
     assert result.status == "done" and pc == [("chrome.exe", "https://mail.google.com")]
-    assert told[0] == ("You answered “Gmail.” to “Which email do you use?”", "You", "")
+    assert told[0] == (f"You answered “Gmail.” to “{asked[0].title}”", "You", "")
+    assert not asked[1].box and memory.lines() == ["My email is Gmail. Open it in Chrome."]
 
 
 def test_the_model_joins_an_answer_that_is_not_a_name(desk, pc):  # noqa: F811
@@ -164,7 +165,7 @@ def test_another_name_replaces_a_misspelt_one(desk, pc):  # noqa: F811
 
 def test_a_typed_answer_can_be_remembered(desk, pc):  # noqa: F811
     result, asked, _ = talk("open my journal", Brain(), Typed("paint"), "yes")
-    assert result.status == "done" and asked[1].title == "Always open Paint for “journal”?" and not asked[1].box and store.settings()["names"] == {"journal": "Paint"}
+    assert result.status == "done" and asked[1].title == "Always open Paint for “journal”?" and not asked[1].box and memory.lines() == ["When I say journal I mean Paint."]
 
 
 def test_small_helpers(pc, monkeypatch):  # noqa: F811

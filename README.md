@@ -4,37 +4,48 @@
 
 # Caret
 
-**Tell your Windows PC what to do in plain words, and it works in the apps you already have.**<br>
-The AI runs on your own PC. No account, no key, no subscription.
+**Type what you want done on your Windows PC, and it does it.**<br>
+Runs on small AI models on your own machine. No account, API key or subscription.
 
 [![Build](https://github.com/anupampatil44/computer_use_model_playground/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/anupampatil44/computer_use_model_playground/actions/workflows/build.yml)
 [![Latest release](https://img.shields.io/github/v/release/anupampatil44/computer_use_model_playground?color=0b6b63)](https://github.com/anupampatil44/computer_use_model_playground/releases/latest)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20and%2011-0b6b63)
+![Vibe-coded](https://img.shields.io/badge/vibe--coded-yes-0b6b63)
 [![MIT license](https://img.shields.io/badge/license-MIT-0b6b63)](LICENSE)
 
 <a href="https://github.com/anupampatil44/computer_use_model_playground/releases/latest"><img src="https://img.shields.io/badge/Download_for_Windows-0b6b63?style=for-the-badge" height="40" alt="Download for Windows"></a>
 
-[Quick start](#quick-start) · [What to say](#things-to-say) · [How it works](#how-it-works) · [Privacy](#what-leaves-your-pc) · [Results](#how-well-it-works) · [FAQ](docs/faq.md)
+[Why?](#why-does-this-exist) · [Quick start](#quick-start) · [What to say](#things-to-say) · [How it works](#how-it-works) · [Privacy](#what-leaves-your-pc) · [Results](#how-well-it-works) · [FAQ](docs/faq.md)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/demo-dark.gif">
-  <img src="docs/images/demo-light.gif" width="830" alt="Three short examples. Asked to open davinci, Caret searches the web for the name, then asks “Did you mean DaVinci Resolve?” with answers to choose from and a box to type in. Asked to open Notepad, write buy milk and save it as shopping, it ticks off each step. Asked to delete old-draft.txt, it waits until Allow is chosen.">
-</picture>
+<img src="docs/images/duck.gif" width="830" alt="Someone types “open paint and draw a duck :)” into Caret's bar. Paint opens, and the pointer draws a duck on some water, line by line. A small card then says “Opened Paint. Drew a duck.”">
 
-<sub>A walkthrough made from Caret's real screens with sample data, not a recording of a live run. Timing is approximate, and Notepad was already allowed.</sub>
+<sub>A real run, sped up. It took 12 seconds, and Paint was already allowed. The pointer was added afterwards because the recording left it out.<br>No AI was used for this one. A duck is one of 18 pictures Caret knows by heart.</sub>
 
 </div>
 
-## Why Caret
+## Why does this exist?
 
-- **It runs on your PC.** Two small AI models do the thinking, so your screen and files aren't sent to an AI service.
-- **It asks before anything risky.** Deleting, sending, buying, installing and signing in wait for your yes, unless you turn on super user mode.
-- **It asks instead of guessing.** When a request isn't clear, you get one short question. Pick an answer, or type what you meant.
-- **It takes no pictures of your screen.** It reads the names of buttons and fields, as a screen reader does.
-- **It does simple things directly.** Renaming a file or opening a website needs no AI and no clicking around.
+I was bored.
+
+I saw OpenAI's [Skydive](https://openai.com/index/meet-skydive/) and thought it was very cool. Then I saw [Freefall](https://github.com/walidboulanouar/freefall), an open-source version of the idea that works with any model. Also cool. I just didn't want a subscription or an API bill for asking my PC to open Notepad, so I wanted to see how far small local models could get.
+
+It's Windows only because that's what I use (I like gaming, but I work full time and I'm usually too tired to play, so at least the graphics card gets some use).
+
+### Is this maintained?
+
+Probably not very actively. I vibe-coded it for fun, as a proof of concept, and I don't know if I'll keep adding to it. If you like the idea, fork it and take it wherever you want. You don't need to ask.
+
+## What it does
+
+- Opens apps and websites, handles files, changes Windows settings, and clicks and types in other apps.
+- Reads the names of buttons and fields the way a screen reader does. It doesn't take screenshots.
+- Asks before it deletes, sends, buys, installs or signs in, unless you turn that off.
+- Asks what you meant when it isn't sure. Pick an answer or type your own, and it offers to remember it.
+- Keeps its memory as plain text. Write how you like things opened, one note per line. Notes can't skip an approval.
+- Skips the AI when it can. Renaming a file doesn't need a neural network.
 
 > [!NOTE]
-> Caret is an early version run by small AI models. It makes mistakes, so watch it when the result matters.
+> It's early and the models are small, so it gets things wrong. Keep an eye on it for anything important.
 
 ## Quick start
 
@@ -42,24 +53,10 @@ You need 64-bit Windows 10 (version 1809 or newer) or Windows 11, and about 7 GB
 
 1. **[Download the installer](https://github.com/anupampatil44/computer_use_model_playground/releases/latest)** and run it. It needs no administrator rights.
 2. If you see **Windows protected your PC**, choose **More info**, then **Run anyway**. This appears because the installer isn't signed. You can [check your download](docs/faq.md#windows-says-windows-protected-your-pc) first.
-3. **Let Caret download its AI models.** This happens once and is about 6 GB.
+3. **Let Caret download its AI models.** This happens once and is about 6 GB, so maybe get a coffee.
 4. Press **`Alt+Shift+Space`** in any app and say what you want.
 
-**`Alt+Shift+Backspace`** stops Caret from any app. You can change both shortcuts in **Settings**.
-
-<details>
-<summary><b>See what setup looks like</b></summary>
-<br>
-
-First, see what Caret does, and choose whether it may look up names online:
-
-<img src="docs/images/welcome.png" alt="The first setup screen, which explains the download and has a box to allow looking up names online">
-
-Then pick your usual apps while the models download, or skip this:
-
-<img src="docs/images/defaults.png" alt="The second setup screen, with menus for your browser, email, music and notes apps above a download bar">
-
-</details>
+**`Alt+Shift+Backspace`** stops it, from any app. You can change both shortcuts in **Settings**.
 
 ## Things to say
 
@@ -67,66 +64,54 @@ Then pick your usual apps while the models download, or skip this:
 | --- | --- |
 | **Files** | `rename invoice.pdf to may.pdf and move it to Documents`<br>`create a folder called Taxes in Documents`<br>`find resume.docx` |
 | **Apps** | `open Notepad, write buy milk and save it as shopping`<br>`open Calculator and work out 45 times 12` |
-| **Web** | `open youtube in chrome`<br>`search youtube for lofi beats` |
+| **Web** | `open my email in chrome`<br>`search youtube for lofi beats` |
 | **Windows** | `turn on dark mode`<br>`make it louder`<br>`check for updates` |
 | **Inside an app** | `click Archive`<br>`type "see you at noon" in the message field` |
 | **In your own words** | `the wifi keeps dropping`<br>`jot down buy milk` |
-
-## What it looks like
-
-<table>
-<tr>
-<td width="50%" valign="top">
-
-**It asks what you meant**
-
-Name something Caret doesn't know, and it looks the name up, then lets you choose.
-
-<img src="docs/images/question.png" alt="A card asking “Did you mean DaVinci Resolve?” with answers to choose from and a box to type in">
-
-</td>
-<td width="50%" valign="top">
-
-**It waits for your approval**
-
-You see exactly what will happen, and where. Deleted files go to the Recycle Bin.
-
-<img src="docs/images/approval.png" alt="A card asking whether to move old-draft.txt to the Recycle Bin, with No and Allow buttons">
-
-</td>
-</tr>
-<tr>
-<td valign="top">
-
-**It learns, but only with a yes**
-
-Show it which browser you like, and it offers to remember. You can change or forget each choice.
-
-<img src="docs/images/remember.png" alt="A card asking “Always use Google Chrome for websites?” with No and Always buttons">
-
-</td>
-<td valign="top">
-
-**It opens over any app**
-
-Press the shortcut, type, and press Enter. Your recent requests are there to use again.
-
-<img src="docs/images/bar.png" alt="Caret's command bar, with recent requests and suggestions under the text field">
-
-</td>
-</tr>
-</table>
-
-**Everything it did is in one place,** and stays on your PC.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/home.png">
-  <img src="docs/images/home-light.png" alt="Caret's Home page, listing recent tasks with their time and result">
-</picture>
+| **Things to remember** | `remember that my email is Gmail in Chrome`<br>`forget my email` |
 
 ## How it works
 
-**The models only suggest.** Ordinary code decides what is allowed, asks you, does the work and checks the result.
+There are two small models and a lot of ordinary Python.
+
+| Part | What it does |
+| --- | --- |
+| **Language model** (Gemma 4 E2B) | Turns loose wording into steps. `jot down buy milk` becomes `open Notepad`, then `write buy milk` |
+| **Decision model** (OneJev 1.6 4B) | Looks at the buttons and fields in a window and picks the one to use |
+| **Python** | Runs the show. It checks what the models say, asks you when it should, does the clicking and typing, and checks the result |
+
+```mermaid
+flowchart LR
+  You(["You"]) <--> Boss
+  subgraph PC["Your PC"]
+    Boss["<b>Caret</b><br/>ordinary Python"]
+    Talker["<b>Language model</b>"]
+    Picker["<b>Decision model</b>"]
+    Apps["Your files, apps<br/>and Windows settings"]
+    Boss <-->|"your words in,<br/>steps out"| Talker
+    Boss <-->|"a list of controls in,<br/>one choice out"| Picker
+    Boss <-->|"reads, clicks,<br/>types, checks"| Apps
+  end
+  Boss -.->|"only a name it doesn't know,<br/>and you can turn this off"| Web["Web search"]
+```
+
+### Why two models?
+
+A language model answers by writing, so if you ask it which button to press, it can make one up. The decision model only does multiple choice. Caret gives it a lettered list of what's on screen and reads how likely each letter is, so it can only choose something from that list.
+
+It's also better at it. In [my tests](docs/models-and-benchmarks.md#choosing-what-to-click), the decision model picked the right control 22 times out of 24. A small chat model got 13.
+
+Before choosing, it's asked two other things: is the request clear, and is the right control even on this screen? If either answer is no, Caret doesn't click.
+
+### Is it really local?
+
+Yes. Both models run through [llama.cpp](https://github.com/ggml-org/llama.cpp) on your graphics card, or your processor if they don't fit. The orchestration is plain Python in [`agent.py`](src/caret/agent.py), with no cloud service or agent framework behind it.
+
+Once the models are downloaded, all of that works offline. The one exception: if you name something Caret doesn't know, it searches the web for that name. [You can turn that off](#what-leaves-your-pc).
+
+### The life of a request
+
+The models only suggest things. The Python decides. A lot of requests never reach a model at all.
 
 ```mermaid
 flowchart TD
@@ -158,7 +143,7 @@ flowchart TD
 - **Each app needs your permission** the first time. You can also decide in advance, and block any app completely.
 - **Your files are protected.** Caret works only in your personal folders, never replaces a file, and can undo a rename, move or copy.
 - **Some apps are off limits:** common password managers, terminals and system tools. Caret never types passwords.
-- **Text from the web isn't trusted.** It can help word a question, but it can't become a step, save a preference or skip an approval.
+- **Text from the web isn't trusted.** It can help word a question, but it can't become a step, save a note or skip an approval.
 
 Caret judges a button by its English name, so an unusual one can slip through. [See every rule, and where they can fail](docs/privacy-and-safety.md).
 
@@ -173,7 +158,7 @@ There is no telemetry. Your screen contents, files and full requests are never s
 | **You name something Caret doesn't know** | **That name, without asking first** | **Parallel, or Google if you chose it. Nothing if web help is off** |
 | You ask for a website or a search | The address or search words | That site, in your browser |
 | You click **Search in my browser** | The words it showed you | Google, in your browser |
-| You type a description of a name Caret looked up, such as `the video editor` | The name and what you typed | Google, in your browser |
+| You describe a name Caret looked up, such as `the video editor` | The name and what you typed, without asking first | The same search service |
 
 Every site and service you reach also sees your IP address.
 
@@ -186,14 +171,17 @@ Every site and service you reach also sees your IP address.
 | Choosing what to click | [OneJev 1.6 4B](https://huggingface.co/mradermacher/OneJev1.6-4B-GGUF), 2.7 GB | [OneJev 1.6 0.8B](https://huggingface.co/mradermacher/OneJev1.6-0.8B-GGUF), 0.8 GB |
 | Understanding requests | [Gemma 4 E2B](https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF), 3.1 GB | [Qwen3.5 2B](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF), 1.3 GB |
 
-You don't need a graphics card, but it helps. On our test laptop:
+You don't need a graphics card, but it helps. On my laptop:
 
 | | RTX 4060 (8 GB) | Processor |
 | --- | --- | --- |
 | Choosing one click | about 1 s | 6 to 7 s |
+| Choosing in a crowded window, such as Paint | about 2.5 s | about 23 s |
 | Turning a request into steps | 0.5 to 0.9 s | about 2 s |
 
-Caret should also use separate AMD Radeon and Intel Arc cards, but **only NVIDIA has been tested**. The models run on [llama.cpp](https://github.com/ggml-org/llama.cpp).
+The models are unloaded after 3 minutes without a task. If you want your graphics card back sooner, for a game say, there's a **Free memory now** button on the **Models** page.
+
+Caret should also use separate AMD Radeon and Intel Arc cards, but **only NVIDIA has been tested**. If you try one of the others, I'd like to hear how it goes.
 
 [See how the models compare, and how to use your own](docs/models-and-benchmarks.md).
 
@@ -201,6 +189,8 @@ Caret should also use separate AMD Radeon and Intel Arc cards, but **only NVIDIA
 
 | Test | Result |
 | --- | --- |
+| Everyday requests, such as `open my email in chrome`, 42 | 42 right |
+| Everyday requests written after the code, 20 | 14 right and 6 unsure at first, all right after a fix |
 | Vague or casual requests, 36 | 32 right, 1 unsure, 3 wrong |
 | Requests with several steps, 34 | 28 right, 4 refused, 2 wrong |
 | Choosing the right button or field, 24 | 22 right |
@@ -208,12 +198,13 @@ Caret should also use separate AMD Radeon and Intel Arc cards, but **only NVIDIA
 | Asking a useful question, 18 | 14 with made-up search results, 12 with real ones |
 | Whole tasks in real apps, 10 | 8 done, on an earlier build |
 
-These are small tests we wrote ourselves and ran on one laptop. The first two are flattering, because we improved the instructions after seeing some of the mistakes. The whole-task test hasn't been repeated since the language model changed. [Read the full results and limits](docs/models-and-benchmarks.md).
+I'm marking my own homework here. These are small tests, written for this project and run on one laptop. The first four are flattering, because Caret was improved after seeing some of the mistakes. The whole-task test hasn't been repeated since the language model changed. [Read the full results and limits](docs/models-and-benchmarks.md).
 
 ### Known limits
 
 - It understands English only.
-- Games, drawings and some older apps give it little to read.
+- Games and some older apps give it very little to read, so it can't do much in them.
+- Drawing in Paint is an experiment. It knows 18 pictures, including a duck. Anything else comes out abstract.
 - It can't control apps running as administrator.
 - Vague requests about something on screen, such as "the old one", often end in a question.
 - It works on one task at a time.
@@ -229,6 +220,10 @@ These are small tests we wrote ourselves and ran on one laptop. The first two ar
 | [Contributing](CONTRIBUTING.md) | Set up the code, run the tests, build the installer |
 | [Changelog](CHANGELOG.md) | What changed in each version |
 
+## Thanks
+
+To [Skydive](https://openai.com/index/meet-skydive/) and [Freefall](https://github.com/walidboulanouar/freefall) for the idea. Caret isn't connected to either. If you want voice, Mac or Linux, or bigger models, try Freefall. And to [llama.cpp](https://github.com/ggml-org/llama.cpp) and the people who made the models, who did the hard part.
+
 ## License
 
-[MIT](LICENSE). The models and llama.cpp have their own licenses.
+[MIT](LICENSE). Fork it, change it, do what you like. The models and llama.cpp have their own licenses.
