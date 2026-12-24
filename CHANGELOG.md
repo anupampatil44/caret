@@ -1,0 +1,34 @@
+# Changelog
+
+## 1.0.0 (December 2026)
+
+The first release.
+
+### What it does
+
+- Opens from any app with `Alt+Shift+Space`, and stops with `Alt+Shift+Backspace`. Both can be changed.
+- Handles files, folders, apps, websites, sound and Windows settings directly, without clicking through menus.
+- Clicks and types in other apps through Windows' accessibility interface, without taking pictures of the screen.
+- Turns loose wording and requests with several steps into actions, and checks those steps against what you asked.
+- Asks a short question when it isn't sure what you mean.
+- Looks up names it doesn't know with Parallel, or with Google if you choose it. You can turn this off.
+- Remembers your default browser, email, music and notes apps, and what names such as "my journal" mean, after you say yes.
+
+### Staying in control
+
+- Asks before it deletes, sends, buys, installs or signs in.
+- Asks before using an app for the first time.
+- Never replaces files, deletes only to the Recycle Bin, and can undo renames, moves and copies.
+- Never controls terminals, system tools or common password managers, and never types passwords.
+- Keeps a history on your PC that you can search, export and delete.
+
+### Models
+
+- Runs OneJev 1.6 4B and Gemma 4 E2B on your PC with llama.cpp, using the graphics card when they fit.
+- Can use other models from Hugging Face, with a preview before the download and a quick check after it.
+
+### Known limits
+
+- English only, and early: it makes mistakes.
+- The installer isn't signed.
+- Not tested on AMD or Intel graphics cards.

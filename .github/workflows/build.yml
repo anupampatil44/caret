@@ -36,6 +36,7 @@ jobs:
         run: |
           $version = python -c "import sys; sys.path.insert(0, 'src'); import caret; print(caret.__version__)"
           if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME does not match version $version" }
+          if (-not (Test-Path "docs/release-notes-$version.md")) { throw "docs/release-notes-$version.md is missing" }
       - name: Get Inno Setup
         run: if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --yes --no-progress }
       - run: powershell -NoProfile -ExecutionPolicy Bypass -File installer\build.ps1
@@ -51,4 +52,4 @@ jobs:
         run: |
           $file = (Get-Item dist\Caret-Setup-*.exe).FullName
           "$((Get-FileHash $file).Hash.ToLower())  $(Split-Path $file -Leaf)" | Set-Content dist\SHA256.txt
-          gh release create $env:GITHUB_REF_NAME $file dist\SHA256.txt --title "Caret $env:GITHUB_REF_NAME" --generate-notes
+          gh release create $env:GITHUB_REF_NAME $file dist\SHA256.txt --title "Caret $env:GITHUB_REF_NAME" --notes-file "docs/release-notes-$($env:GITHUB_REF_NAME.TrimStart('v')).md"
