@@ -307,7 +307,7 @@ class Api:
     def show_main(self, page: str = "") -> None:
         self._main.show()
         self._main.restore()
-        user32.SetForegroundWindow(int(self._main.native.Handle.ToInt64()))
+        _bring_forward(int(self._main.native.Handle.ToInt64()))
         if page:
             self._push(page=page)
 
@@ -336,9 +336,7 @@ class Api:
         y = top + (bottom - top) // 6 if shape == "bar" else bottom - height - int(16 * scale)
         user32.SetWindowPos(handle, wintypes.HWND(-1), x, y, width, height, 0x0010)  # no activate
         if focus and shape == "bar":
-            user32.keybd_event(0xE8, 0, 0, None)  # see hands.focus
-            user32.keybd_event(0xE8, 0, 2, None)
-            user32.SetForegroundWindow(handle)
+            _bring_forward(handle)
             self._float.evaluate_js("App.focusBar()")
 
     def _ready(self, hidden: bool) -> None:
@@ -359,7 +357,7 @@ class Api:
                     self.save_setting(name, keys)
         self._push(keyProblems=self._keys.problems)
         if not hidden or not models.installed():
-            self._main.show()
+            self.show_main()
         self._worker.submit(apps.load_apps)  # so the first "open…" is quick
         while not self._quitting:
             time.sleep(60)
@@ -438,6 +436,12 @@ class Hotkeys:
             if keys is None or not user32.RegisterHotKey(None, number, keys[0] | 0x4000, keys[1]):
                 self.problems.append(name)
         self._done.set()
+
+
+def _bring_forward(handle: int) -> None:
+    user32.keybd_event(0xE8, 0, 0, None)  # see hands.focus
+    user32.keybd_event(0xE8, 0, 2, None)
+    user32.SetForegroundWindow(handle)
 
 
 def _starts_with_windows() -> bool:

@@ -21,6 +21,7 @@ from collections.abc import Callable
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote_plus
 
 from caret.apps import resolve_app
 
@@ -135,6 +136,18 @@ _PROGRAMS = {".exe", ".com", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".
              ".reg", ".lnk", ".url", ".jar", ".py", ".pyw", ".cpl", ".msc", ".pif", ".inf", ".iso", ".img", ".vhd", ".vhdx", ".chm", ".application",
              ".settingcontent-ms", ".library-ms", ".search-ms", ".appinstaller", ".gadget", ".xll"}
 
+_BROWSERS = {"chrome": "chrome.exe", "google chrome": "chrome.exe", "edge": "msedge.exe", "microsoft edge": "msedge.exe", "firefox": "firefox.exe", "brave": "brave.exe"}
+_BROWSER = "|".join(sorted(_BROWSERS, key=len, reverse=True))
+_ADDRESS = re.compile(r"(?:https?://)?(?:[a-z0-9-]+\.)+(?:com|org|net|io|gov|edu|dev|app|co|uk|in|ai|me|tv|info)(?:/[^\s\"]*)?", re.IGNORECASE)
+# shortcut: well-known names only, add more here. Any other site works by its address.
+_SITES = {"youtube": "youtube.com", "google": "google.com", "gmail": "mail.google.com", "google maps": "google.com/maps", "google drive": "drive.google.com",
+          "google docs": "docs.google.com", "google calendar": "calendar.google.com", "github": "github.com", "reddit": "reddit.com", "linkedin": "linkedin.com",
+          "facebook": "facebook.com", "instagram": "instagram.com", "twitter": "x.com", "x": "x.com", "whatsapp web": "web.whatsapp.com", "netflix": "netflix.com",
+          "amazon": "amazon.com", "ebay": "ebay.com", "wikipedia": "wikipedia.org", "chatgpt": "chatgpt.com", "hugging face": "huggingface.co",
+          "stack overflow": "stackoverflow.com", "twitch": "twitch.tv"}
+_SEARCHES = {"youtube": "youtube.com/results?search_query=", "google": "google.com/search?q=", "wikipedia": "wikipedia.org/w/index.php?search=",
+             "amazon": "amazon.com/s?k=", "github": "github.com/search?q=", "reddit": "reddit.com/search/?q="}
+
 
 def plan(request: str, folders: dict[str, Path] | None = None) -> Plan | Question | None:
     """What a request would do, a question when it could mean several things, or None when it isn't a built-in job."""
@@ -160,6 +173,15 @@ def plan(request: str, folders: dict[str, Path] | None = None) -> Plan | Questio
         return _whole(found) and _new_folder(*found, folders)
     if found := match(rf"(?:write|save|put) [\"“](.+)[\"”] (?:to|in|into|as) (?:a (?:new )?(?:file|note) (?:called |named )?)?(.+?)(?: (?:in|on) ({_PLACE}))?"):
         return _whole(found[1:]) and _new_note(*found, folders)
+    in_browser = rf"(?: (?:in|on|with|using) ({_BROWSER}))?"
+    if found := match(rf"search ({'|'.join(_SEARCHES)}) for (.+?){in_browser}"):
+        return _whole(found) and _search_site(*found)
+    if found := match(rf"search (?:for )?(.+?) on ({'|'.join(_SEARCHES)}){in_browser}"):
+        return _whole(found) and _search_site(found[1], found[0], found[2])
+    if found := match(rf"(?:open|launch|start) (?:up )?({_BROWSER}),? (?:and|then|and then) (?:go to|open|visit) (.+)"):
+        return _whole(found) and _website(found[1], found[0])
+    if found := match(rf"(?:open|launch|start|go to|visit|show)(?: up)? (.+) (?:in|on|with|using) ({_BROWSER})"):
+        return _whole(found) and _website(*found)
     if found := match(r"(?:find|show me|where is|where's|locate) (?:the )?(?:file )?(.+)"):
         return _whole(found) and _show(found[0], folders)
     if found := match(r"(?:open|launch|start|go to|visit|show)(?: up)? (.+)"):
@@ -358,9 +380,8 @@ def _open(what: str, folders: dict[str, Path]) -> Plan | Question | None:
     name = _bare(what)
     if folder := _known(name, folders):
         return Plan(f"Open {folder.name}", lambda: _start(str(folder), folder.name), opens=folder.name)
-    if re.fullmatch(r"(?:https?://)?(?:[a-z0-9-]+\.)+(?:com|org|net|io|gov|edu|dev|app|co|uk|in|ai|me|tv|info)(?:/\S*)?", name, re.IGNORECASE):
-        address = name if "://" in name else f"https://{name}"
-        return Plan(f"Open {name} in your browser", lambda: _start(address, name), opens=name)
+    if _ADDRESS.fullmatch(name):
+        return _website(name)
     if re.search(r"\.\w{2,5}(?: |$)", name) or "\\" in name:
         source = _locate(what, folders, either=False)
         if isinstance(source, Question):
@@ -369,9 +390,29 @@ def _open(what: str, folders: dict[str, Path]) -> Plan | Question | None:
             raise ActionError("Caret doesn't run programs or scripts from your files. Open it yourself if you trust it.")
         return Plan(f"Open {source.name}", lambda: _start(str(source), source.name), f"In {source.parent}", opens=source.stem)
     app = resolve_app(re.sub(r"^(?:the )|(?: app)$", "", name, flags=re.IGNORECASE))
-    if app is None:
-        return None
-    return Plan(f"Open {app.name}", lambda: _start(app.target, app.name), opens=app.name)
+    if app is None or app.name.casefold() != name.casefold():  # "google" is the site, not Google Chrome
+        if site := _website(name):
+            return site
+    return app and Plan(f"Open {app.name}", lambda: _start(app.target, app.name), opens=app.name)
+
+
+def _website(what: str, browser: str = "") -> Plan | None:
+    """A site by its address or well-known name, in the browser asked for or the usual one."""
+    name = _bare(what)
+    address = name if _ADDRESS.fullmatch(name) else _SITES.get(re.sub(r"^the | website$", "", name.casefold()))
+    return address and _browse(address, address, browser)
+
+
+def _search_site(site: str, words: str, browser: str) -> Plan:
+    return _browse(_SEARCHES[site.casefold()] + quote_plus(_bare(words)), _SITES[site.casefold()], browser)
+
+
+def _browse(address: str, name: str, browser: str) -> Plan:
+    address = address if "://" in address else f"https://{address}"
+    if not browser:
+        return Plan(f"Open {name} in your browser", lambda: _start(address, name), address, opens=name)
+    name_in = f"{name} in {browser.title()}"
+    return Plan(f"Open {name_in}", lambda: _start(_BROWSERS[browser.casefold()], name_in, address), address, opens=name)
 
 
 # Settings --------------------------------------------------------------------
@@ -474,9 +515,9 @@ def _write_theme(values: dict[str, int]) -> None:
 # Windows calls ---------------------------------------------------------------
 
 
-def _start(target: str, name: str) -> Done:
+def _start(target: str, name: str, arguments: str = "") -> Done:
     try:
-        os.startfile(target)
+        os.startfile(target, arguments=arguments)
     except OSError as error:
         raise ActionError(f"Windows couldn't open {name}.") from error
     return Done(f"Opened {name}.")

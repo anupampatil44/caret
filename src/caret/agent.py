@@ -150,7 +150,9 @@ class Task:
             step = re.sub(re.escape(job.name), lambda _: f'"{choice}"', step, count=1, flags=re.IGNORECASE)
         else:
             raise CannotDo("There are too many items with that name. Say which folder it's in.")
-        if job is None and not self.in_app and not recipe(step):
+        # The settings model has to pick something, so don't ask it about an app or site we don't know.
+        opening = re.match(r"(?:open|launch|start)\b(?!.*\bsettings?\b)", step, re.IGNORECASE)
+        if job is None and not self.in_app and not recipe(step) and not opening:
             job = actions.plan_with_model(self.models.decide(), step)
         return job
 
@@ -159,7 +161,7 @@ class Task:
     def _in_app(self, step: str) -> None:
         if found := re.fullmatch(r"(?:open|launch|start) (?:the )?([\w .+-]+?)(?: app)?", step, re.IGNORECASE):
             if not self.in_app:
-                raise CannotDo(f"I couldn't find an app called “{found[1]}”, or Caret isn't allowed to open it.")
+                raise CannotDo(f"I couldn't find an app or website called “{found[1]}”, or Caret isn't allowed to open it. For a website, use its address, such as example.com.")
         window = self._window()
         self._permit(window)
         kind, *parts = recipe(step) or ("click",)

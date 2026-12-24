@@ -156,3 +156,15 @@ def test_model_only_changes_the_theme_for_a_plain_request(request_text, sure, ex
 def test_personal_folders_come_from_windows():
     found = actions.personal_folders()
     assert "documents" in found and all(os.path.isabs(path) for path in found.values())
+
+
+def test_websites_open_by_name_and_in_the_browser_asked_for(monkeypatch):
+    started = []
+    monkeypatch.setattr(actions, "resolve_app", lambda name: None)
+    monkeypatch.setattr(actions.os, "startfile", lambda target, arguments="": started.append((target, arguments)))
+    for request in ("open youtube", "open youtube in chrome", "Open Chrome and go to YouTube", "go to youtube.com in edge", "search youtube for cat videos in chrome", "search for tea & cake on google"):
+        actions.plan(request, {}).run()
+    assert started == [
+        ("https://youtube.com", ""), ("chrome.exe", "https://youtube.com"), ("chrome.exe", "https://youtube.com"), ("msedge.exe", "https://youtube.com"),
+        ("chrome.exe", "https://youtube.com/results?search_query=cat+videos"), ("https://google.com/search?q=tea+%26+cake", "")]
+    assert actions.plan("open something odd in chrome", {}) is None
