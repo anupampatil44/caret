@@ -152,6 +152,7 @@ def pc(monkeypatch):
     installed = tuple(apps.App(name, name) for name in ("Notepad", "Paint", "Paint 3D"))
     opened = []
     monkeypatch.setattr(apps, "load_apps", lambda: installed)
+    monkeypatch.setattr(actions, "personal_folders", lambda: {})
     monkeypatch.setattr(actions.os, "startfile", lambda target, arguments="": opened.append(target))
     return opened
 

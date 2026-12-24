@@ -8,7 +8,9 @@ import zlib
 from ctypes import wintypes
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
+from urllib.request import url2pathname
 
 import comtypes
 import comtypes.client
@@ -201,6 +203,23 @@ def _visible_text(element) -> str:
 def _same_place(outer: Control, inner: Control) -> bool:
     return (inner.kind == "Button" and inner.name == outer.name and outer.kind in {"ListItem", "TreeItem", "DataItem", "TabItem"}
             and all(out <= into for out, into in zip(outer.rect[:2], inner.rect[:2])) and all(out >= into for out, into in zip(outer.rect[2:], inner.rect[2:])))
+
+
+def folder(window: Window) -> Path | None:
+    """The folder a File Explorer window shows, or None for a place such as Home. Every tab reports the same window, so go by its title."""
+    if window.process.casefold() != "explorer.exe":
+        return None
+    try:
+        tabs, found = comtypes.client.CreateObject("Shell.Application").Windows(), []
+        for number in range(tabs.Count):
+            tab = tabs.Item(number)
+            if tab is not None and tab.HWND == window.handle and (tab.LocationURL or "").startswith("file:"):
+                path = Path(url2pathname(tab.LocationURL.removeprefix("file:")))
+                if window.title.startswith((tab.LocationName, str(path))):
+                    found.append((len(tab.LocationName), path))
+        return max(found)[1] if found else None
+    except (comtypes.COMError, OSError, AttributeError):  # the window is closing, or isn't showing files
+        return None
 
 
 def canvas(window: Window) -> tuple[int, int, int, int] | None:

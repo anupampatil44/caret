@@ -15,9 +15,10 @@ import re
 import stat
 import subprocess
 import time
+import unicodedata
 import uuid
 import winreg
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from ctypes import wintypes
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -106,10 +107,22 @@ def _inside(path: Path, folders: dict[str, Path]) -> bool:
 def _find(name: str, roots: list[Path], *, folder: bool = False, limit: int = 60_000, seconds: float = 6) -> list[Path]:
     """Files (or folders) with this name, with or without the extension. Exact names win."""
     wanted, exact, loose = name.casefold(), [], []
-    waiting, seen, deadline = list(roots), 0, time.monotonic() + seconds
+    for entry, is_folder in _entries(roots, limit, seconds):
+        if is_folder == folder:
+            if entry.name.casefold() == wanted:
+                exact.append(Path(entry.path))
+            elif not folder and Path(entry.name).stem.casefold() == wanted:
+                loose.append(Path(entry.path))
+    return exact or loose
+
+
+def _entries(roots: list[Path], limit: int, seconds: float, deepest: int = 99) -> Iterator[tuple[os.DirEntry, bool]]:
+    """Everything in these folders that isn't hidden or a link, nearest first, and whether it's a folder."""
+    waiting, seen, deadline = [(root, 1) for root in roots], 0, time.monotonic() + seconds
     while waiting:
+        place, depth = waiting.pop(0)
         try:
-            entries = list(os.scandir(waiting.pop(0)))
+            entries = list(os.scandir(place))
         except OSError:
             continue
         for entry in entries:
@@ -124,14 +137,66 @@ def _find(name: str, roots: list[Path], *, folder: bool = False, limit: int = 60
             if hidden or info.st_reparse_tag in (stat.IO_REPARSE_TAG_SYMLINK, stat.IO_REPARSE_TAG_MOUNT_POINT):
                 continue
             is_folder = entry.is_dir(follow_symlinks=False)
-            if is_folder:
-                waiting.append(Path(entry.path))
-            if is_folder == folder:
-                if entry.name.casefold() == wanted:
-                    exact.append(Path(entry.path))
-                elif not folder and Path(entry.name).stem.casefold() == wanted:
-                    loose.append(Path(entry.path))
-    return exact or loose
+            if is_folder and depth < deepest:
+                waiting.append((Path(entry.path), depth + 1))
+            yield entry, is_folder
+
+
+# Words that say where something is or what to do with it, and not what it's called.
+_NO_NAME = set("open launch start run show find get bring pull up view see read look go at it its this that these those the a an my our me i please just now in on from of to inside within into is are was mean meant "
+               "want need one file files folder folders document explorer window here there pc computer laptop screen called named saved located yes no latest newest recent most last".split())
+
+
+def name_words(text: str) -> list[str]:
+    """What something is called, without the words around it: "in downloads open my resume" is about "resume"."""
+    words = [_plain(word) for word in re.findall(r"[\w'’]+", text)]
+    return [word for word in words if word and word not in _NO_NAME and word not in _KNOWN and word != "download"]
+
+
+def called(name: str, words: list[str]) -> bool:
+    """Whether a name holds every one of these words, so "anupams resume" finds "Anupam_s_Resume.pdf" but "word" doesn't find "passwords"."""
+    parts = [_plain(part) for part in re.findall(r"[^\W\d_]?[^\W\d_A-Z]+|[A-Z]+(?![a-z])|\d+", name)]
+    whole, starts = "".join(parts), {sum(map(len, parts[:index])) for index in range(len(parts))}
+
+    def holds(word: str) -> bool:
+        return len(word) > 2 and any(whole.startswith(word, start) for start in starts) or word in parts or (len(word) > 5 and word in whole)
+    return bool(words) and all(holds(word) or (len(word) > 3 and word.endswith("s") and holds(word[:-1])) for word in words)
+
+
+def files_called(text: str, folders: dict[str, Path], here: Path | None = None) -> tuple[list[Path], bool]:
+    """Files, or else folders, that could be the one meant, and whether they are where the user is looking or said to look.
+
+    Programs are left out, because Caret doesn't run them.
+    """
+    words = name_words(text)
+    if not words:
+        return [], False
+    said = [folders[name] for word in re.findall(r"\w+", text.casefold()) if (name := "downloads" if word == "download" else word) in folders]
+
+    def look(roots: list[Path], deepest: int) -> list[Path]:
+        files, inside = [], []
+        try:
+            for entry, is_folder in _entries(roots, 60_000, 1.5, deepest):
+                if called(entry.name, words) and Path(entry.name).suffix.casefold() not in _PROGRAMS:
+                    (inside if is_folder else files).append(Path(entry.path))
+        except ActionError:  # too many to look at. The nearest ones came first
+            pass
+        found = sorted(files or inside, key=lambda path: path.stat().st_mtime, reverse=True)
+        if re.search(r"\b(?:latest|newest|most recent)\b", text, re.IGNORECASE):
+            return found[:1]
+        exact = [path for path in found if _plain(path.stem) == "".join(words)]
+        return exact if len(exact) == 1 else found
+    if here and not said and (found := look([here], 1)):
+        return found, True
+    if said and (found := look(said, 3)):
+        return found, True
+    found = look(list(folders.values()), 3)
+    return found, len(found) == 1 and not said and _plain(found[0].stem) == "".join(words)
+
+
+def _plain(text: str) -> str:
+    """Letters and digits only, without accents, so "Résumé" is "resume"."""
+    return "".join(letter for letter in unicodedata.normalize("NFKD", text.casefold()) if letter.isalnum())
 
 
 # Understanding the request ---------------------------------------------------
