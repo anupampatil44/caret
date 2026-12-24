@@ -36,7 +36,7 @@ So I vibe-coded my own, built from the start around small models that run at hom
 
 Is it as fast or as clever as Skydive? No. Does it send me a bill? Also no.
 
-It's for Windows because that's what I use (I like gaming, and the graphics card was just sitting there). There's no Mac or Linux version.
+It's for Windows because that's what I use (I like gaming, but I work full time and I'm too tired to play, so the graphics card needed a job too). There's no Mac or Linux version.
 
 It's a hobby project with real safety rules, not a product with a support team. Expect it to be useful, a bit odd, and sometimes confidently wrong.
 
