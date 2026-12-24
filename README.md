@@ -70,6 +70,7 @@ Then pick your usual apps while the models download, or skip this:
 | **Web** | `open youtube in chrome`<br>`search youtube for lofi beats` |
 | **Windows** | `turn on dark mode`<br>`make it louder`<br>`check for updates` |
 | **Inside an app** | `click Archive`<br>`type "see you at noon" in the message field` |
+| **In Paint** | `draw a duck`<br>`draw a house` |
 | **In your own words** | `the wifi keeps dropping`<br>`jot down buy milk` |
 
 ## What it looks like
@@ -172,12 +173,12 @@ There is no telemetry. Your screen contents, files and full requests are never s
 | You look up or download another model | The model's name, and your token if you added one and the model has terms to accept | Hugging Face |
 | **You name something Caret doesn't know** | **That name, without asking first** | **Parallel, or Google if you chose it. Nothing if web help is off** |
 | You ask for a website or a search | The address or search words | That site, in your browser |
-| You click **Search in my browser** | The words it showed you | Google, in your browser |
-| You type a description of a name Caret looked up, such as `the video editor` | The name and what you typed | Google, in your browser |
+| You click **Search in my browser** or **Show how online**, or answer with something like `google it` | The words it showed you | Google, in your browser |
+| You describe that name in your own words, such as `the video editor` | The name and your description, without asking first | The same service. Nothing if web help is off |
 
 Every site and service you reach also sees your IP address.
 
-**About the automatic search:** Caret sends only the unknown name, at most once per request. It holds back file names, addresses, long numbers, and anything you put in quotes or call "my". A private name that looks like an app name can still be sent. To see the words first, turn on **Ask before searching**. To stop it, set **Web help** to **Off**. Parallel may use search words for training, and it isn't clear that its terms cover apps like this one. [Read the details](docs/privacy-and-safety.md#web-help).
+**About the automatic search:** Caret sends only the unknown name. If you then describe it in your own words, it searches once more with your description added. It holds back file names, addresses, long numbers, and anything you put in quotes or call "my". A private name that looks like an app name can still be sent. To see the words first, turn on **Ask before searching**. To stop it, set **Web help** to **Off**. Parallel may use search words for training, and it isn't clear that its terms cover apps like this one. [Read the details](docs/privacy-and-safety.md#web-help).
 
 ## Models and hardware
 
@@ -194,6 +195,8 @@ You don't need a graphics card, but it helps. On our test laptop:
 | Turning a request into steps | 0.5 to 0.9 s | about 2 s |
 
 Caret should also use separate AMD Radeon and Intel Arc cards, but **only NVIDIA has been tested**. The models run on [llama.cpp](https://github.com/ggml-org/llama.cpp).
+
+The models leave memory after 3 minutes without use, or at once with **Models > Free memory now**.
 
 [See how the models compare, and how to use your own](docs/models-and-benchmarks.md).
 
@@ -214,6 +217,7 @@ These are small tests we wrote ourselves and ran on one laptop. The first two ar
 
 - It understands English only.
 - Games, drawings and some older apps give it little to read.
+- It draws 18 simple pictures well, such as a duck or a car. Anything else is a rough sketch.
 - It can't control apps running as administrator.
 - Vague requests about something on screen, such as "the old one", often end in a question.
 - It works on one task at a time.

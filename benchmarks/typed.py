@@ -2,7 +2,8 @@
 
     python benchmarks/typed.py [--processor] [--show] [model.gguf ...]
 
-right = it would do what was meant, again = it would ask once more, wrong = it would do something else.
+right = it would do what was meant, or after a description of a name, ask once more with the right thing among the suggestions.
+again = it would ask once more, wrong = it would do something else.
 Caret's own question and suggestions are used, so this covers the whole exchange. The apps are a fixed list.
 """
 
@@ -23,15 +24,22 @@ from caret.agent import _OPENING, CannotDo, Confused, Stopped, Task, Typed  # no
 from caret.models import FOLDER, PLANNER  # noqa: E402
 from caret.runtime import LocalModel, ModelError  # noqa: E402
 
-# Written on 23 December 2026, before the first run. (request, answer, what each step should do, or AGAIN or STOP)
+# Made-up results for the second search, which has the description in it too.
+DESCRIBED = {
+    "davinci video editor": ["DaVinci Resolve: professional video editing software", "The 10 best video editors for beginners"],
+    "claude ai chat website": ["Claude: chat with Anthropic's AI assistant at claude.ai", "The best AI chat websites compared"],
+    "photoshop free photo editor": ["Photopea: free online photo editor", "Adobe Photoshop: image editing software", "GIMP: free and open source image editor"],
+}
+# Written on 23 December 2026, before the first run. (request, answer, what each step should do, or AGAIN or STOP).
+# Three wanted a Google search in the browser until a description was looked up in the background instead. A set holds what the second question should offer.
 AGAIN, STOP = "again", "stopped"
 CASES = [
     ("open my email in chrome", "gmail", [r"mail\.google\.com in chrome"]),
     ("open my email in chrome", "just open chrome", [r"open google chrome"]),
     ("open obs", "obs studio", [r"google\.com|obs"]),
-    ("open davinci", "the video editor", [r"google\.com|resolve"]),
+    ("open davinci", "the video editor", {r"resolve"}),
     ("open blender", "never mind", STOP),
-    ("open claude", "the ai chat website", [r"google\.com|claude"]),
+    ("open claude", "the ai chat website", {r"claude"}),
     ("do the thing", "make the screen darker", [r"dark mode|display|night light"]),
     ("do the thing", "you know", AGAIN),
     ("fix it", "the wifi", [r"wi-fi"]),
@@ -49,7 +57,7 @@ CASES = [
     # Added after the first run, which led to two changes. Two cases where Caret never asked were taken out.
     ("open my journal", "sticky notes", [r"sticky notes"]),
     ("turn it off", "bluetooth", [r"bluetooth"]),
-    ("open photoshop", "a free photo editor", [r"google\.com|photos|paint"]),
+    ("open photoshop", "a free photo editor", {r"photopea|gimp|photos|paint"}),
     ("sort everything out", "my desktop is full of files", [r"desktop|file explorer|storage"]),
     ("the usual", "check the weather", [r"weather"]),
     ("make it better", "bigger text", [r"display|accessibility"]),
@@ -64,7 +72,7 @@ def outcome(model, request: str, answer: str) -> tuple[list[str], str]:
     def ask(question):
         questions.append(f"{question.title} {[label for _, label in question.answers]}")
         if len(questions) > 1:
-            raise AskedAgain
+            raise AskedAgain(*(label for _, label in question.answers))
         return Typed(answer)
     task = Task(request, None, engine, lambda *_: None, ask, None, None, threading.Event(), web_help="parallel")
     try:
@@ -83,8 +91,8 @@ def outcome(model, request: str, answer: str) -> tuple[list[str], str]:
                 steps = rest
             except Confused as error:
                 steps = [*task._understand(error, step), *([] if task.replaced else rest)]
-    except AskedAgain:
-        results = [AGAIN]
+    except AskedAgain as error:
+        results = [AGAIN, *error.args]
     except Stopped:
         results = [STOP]
     except (actions.ActionError, CannotDo, ModelError) as error:
@@ -109,7 +117,7 @@ if __name__ == "__main__":
     usual = {"browser": "Google Chrome", "email": "Outlook", "music": "Media Player"}
     apps.windows_default = lambda kind: next((app for app in installed if app.name == usual.get(kind)), None)
     actions.plan_with_model = lambda *_: None  # the settings guess has its own benchmark
-    lookup.look_up = lambda words, *_: FOUND.get(words.casefold(), [])
+    lookup.look_up = lambda words, *_: {**FOUND, **DESCRIBED}.get(words.casefold(), [])
     actions._start = None  # nothing may open, even by mistake
     for name in options.models:
         right, again, times = 0, 0, []
@@ -118,11 +126,16 @@ if __name__ == "__main__":
                 started = time.perf_counter()
                 results, question = outcome(model, request, answer)
                 times.append(time.perf_counter() - started)
-                wants = [wanted] if isinstance(wanted, str) else wanted
-                passed = len(results) == len(wants) and all(re.search(pattern, result, re.IGNORECASE) for pattern, result in zip(wants, results))
+                asked = results[0] == AGAIN
+                if isinstance(wanted, set):
+                    passed = asked and any(re.search(pattern, result, re.IGNORECASE) for pattern in wanted for result in results[1:])
+                elif isinstance(wanted, str):
+                    passed = results[0] == wanted
+                else:
+                    passed = not asked and len(results) == len(wanted) and all(re.search(pattern, result, re.IGNORECASE) for pattern, result in zip(wanted, results))
                 right += passed
-                again += not passed and results == [AGAIN]
+                again += not passed and asked
                 if options.show:
-                    print(f"  {'right' if passed else 'again' if results == [AGAIN] else 'WRONG'} {request} / {question} / {answer} -> {results}", flush=True)
+                    print(f"  {'right' if passed else 'again' if asked else 'WRONG'} {request} / {question} / {answer} -> {results}", flush=True)
             print(f"{Path(name).name} on {model.runs_on}: {right} right, {again} asked again, {len(CASES) - right - again} wrong of {len(CASES)}; "
                   f"median {sorted(times)[len(times) // 2]:.2f}s", flush=True)

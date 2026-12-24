@@ -13,7 +13,7 @@ What Caret asks about, what it refuses, what leaves your PC, and how to delete e
 | Changes a file or a Windows setting after guessing what a short request meant | "This is Caret's best guess at what you mean" |
 | Uses an app for the first time | *Allow once*, *Always allow* or *No* |
 
-Unless you turn on [super user mode](#super-user-mode), nothing happens until you choose. There is no time limit, and pressing Stop counts as no.
+Unless you turn on [super user mode](#super-user-mode), nothing happens until you choose. There is no time limit, and pressing Stop counts as no. If you're busy in another app when a question appears, it doesn't take the keyboard. Click its box or press your Caret shortcut to type an answer.
 
 For more control, turn on **Settings > Approvals > Ask before every step**. To decide about an app before Caret uses it, or to block it, see [Permissions for each app](#permissions-for-each-app).
 
@@ -48,7 +48,8 @@ Under **Permissions**, search for any installed app and choose:
 
 - Apps you set to **Never** stay blocked, and so does everything under [What Caret won't do](#what-caret-wont-do).
 - Stop works, and web help that is off stays off.
-- Caret still asks what you meant when it can't tell, whether to search in your browser when it's stuck, and whether to remember a preference.
+- Caret still asks what you meant when it can't tell, what to do when it's stuck, and whether to remember a preference.
+- Caret still checks with you when one step takes more than 12 actions or 2 minutes. That's a limit, not a permission.
 - **Activity** adds "Done without asking" to each step that would have asked.
 
 **Turning it off** works at once, even during a task. A red **Super user** label shows in the bar and on the task card while it's on, and the main window shows a notice.
@@ -79,8 +80,8 @@ Caret has no telemetry, no account and no server of its own. Your screen content
 | You add a Hugging Face token, or use a model with terms to accept | Your token, and the model's name | Hugging Face |
 | You name something Caret doesn't know | That name, without asking first | Parallel, or Google if you chose it. Nothing if web help is off |
 | You ask for a website or a search | The address or search words | That site, in your browser |
-| You click **Search in my browser** | The words Caret showed you | Google, in your browser |
-| You type a description of a name Caret looked up, such as `the video editor` | The name and what you typed | Google, in your browser |
+| You click **Search in my browser** or **Show how online**, or answer with something like `google it` | The words Caret showed you | Google, in your browser |
+| You describe that name in your own words, such as `the video editor` | The name and your description, without asking first | The same service. Nothing if web help is off |
 
 Every site and service you reach also sees your IP address.
 
@@ -100,7 +101,7 @@ The card shows each search while it runs:
 
 ![A card saying Searching the web for “obs”, with a Stop button](images/searching.png)
 
-**What can be sent:** the unknown name from your request, at most 60 characters, and one search per request. Parallel also gets a fixed phrase asking what the name is, and Caret's version number.
+**What can be sent:** the unknown name from your request, at most 60 characters. If you answer Caret's question by describing it, such as `the video editor`, it searches once more for the name and your description together. That makes two searches at most. Parallel also gets a fixed phrase asking what the name is, and Caret's version number.
 
 **What is never sent:** the rest of your request, window titles, screen text, file contents, history or saved preferences.
 
@@ -110,11 +111,11 @@ The card shows each search while it runs:
 - email and web addresses;
 - phone numbers and long numbers;
 - anything in quotes, or that you asked Caret to type or send;
-- anything you call "my", such as "my journal".
+- anything you call "my", such as "my journal", and any description with "my" or "our" in it.
 
 These rules look at how the words are written. **A private name that looks like an app name can still be sent.** Turn on **Ask before searching** to see the words first (super user mode skips this), or turn web help off.
 
-**What comes back is treated as untrusted.** It can help word a question, and nothing more. It can't become a step by itself, save a preference, skip an approval or turn on super user mode. An answer based on it can only open or search for something, and only after you pick it or type words that match it. The text appears in **Activity** until Caret closes, so you can see what was used.
+**What comes back is treated as untrusted.** It can help word a question, and nothing more. It can't become a step by itself, save a preference, skip an approval or turn on super user mode. An answer based on it can only open or search for something, and only after you pick it or type words that match it. Describing a name never opens your browser by itself. The text appears in **Activity** until Caret closes, so you can see what was used.
 
 ### The models
 
@@ -150,7 +151,7 @@ Each history entry carries a fingerprint of the one before, so an edited entry, 
 
 | To delete | Do this |
 | --- | --- |
-| History | **Settings > Privacy > Delete history** |
+| History | **Settings > Privacy > Delete history**. Caret asks once, because it can't be undone |
 | Default apps and remembered names | **Settings > Memory**, one at a time or **Forget everything** |
 | A model you added | **Models > Remove** |
 | Everything | Uninstall from **Settings > Apps > Installed apps** in Windows, and answer **Yes** when asked about models, settings and history. You can also quit Caret and delete the folder above |
