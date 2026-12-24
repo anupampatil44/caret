@@ -18,7 +18,7 @@ def in_terminal(request: str) -> int:
     engine = models.Engine(store.settings()["gpu"])
     try:
         task = Task(request, screen.front_window(), engine, lambda title, app, _: print(f"  {app}: {title}"), ask,
-                    store.permission, store.set_permission, threading.Event())
+                    store.permission, store.set_permission, threading.Event(), web_help=store.settings()["web_help"])
         result = task.run()
     finally:
         engine.close()
@@ -29,7 +29,9 @@ def in_terminal(request: str) -> int:
 def main() -> int:
     if len(sys.argv) > 1 and not sys.argv[1].startswith("--"):
         return in_terminal(" ".join(sys.argv[1:]))
-    from caret.app import start
+    from caret.app import check, start
+    if "--check" in sys.argv:
+        return check()
     return start(hidden="--hidden" in sys.argv)
 
 

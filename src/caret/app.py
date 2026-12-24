@@ -195,14 +195,21 @@ class Api:
     # Settings ----------------------------------------------------------------
 
     def save_setting(self, key: str, value) -> None:
+        before = self._settings[key]
         store.save(key, value)
         self._settings = store.settings()
         if key == "gpu":
             self._engine.device = "auto" if value else None
             self._worker.submit(self._engine.close)
+        refused = False
         if key in self._keys.actions:
+            other = next(self._settings[name] for name in self._keys.actions if name != key)
             self._keys.set({name: self._settings[name] for name in self._keys.actions})
-        self._push(settings=self._settings, keyProblems=self._keys.problems)
+            if refused := value != before and (key in self._keys.problems or value == other):  # keep the one that worked
+                store.save(key, before)
+                self._settings = store.settings()
+                self._keys.set({name: self._settings[name] for name in self._keys.actions})
+        self._push(settings=self._settings, keyProblems=self._keys.problems, keyRefused=refused)
 
     def set_permission(self, app: str, answer: str) -> None:
         self._remember(app, answer)
@@ -435,7 +442,8 @@ class Hotkeys:
     def parse(cls, keys: str) -> tuple[int, int] | None:
         *held, last = keys.split("+")
         code = cls.NAMED.get(last) or (ord(last.upper()) if len(last) == 1 and last.isascii() and last.isalnum() else None)
-        if code is None or not set(held) <= set(cls.HELD) or not {"ctrl", "alt"} & set(held):
+        # Two held keys at least, or Caret would take Ctrl+C or Alt+Tab away from every app.
+        if code is None or not set(held) <= set(cls.HELD) or len(set(held)) < 2:
             return None
         return sum(cls.HELD[name] for name in set(held)), code
 
@@ -471,6 +479,28 @@ def _starts_with_windows() -> bool:
             return bool(winreg.QueryValueEx(key, "Caret")[0])
     except OSError:
         return False
+
+
+def check() -> int:
+    """Loads the real page in a hidden window, and tries the language model if it's here. Proves that a packaged copy has everything it needs."""
+    api, worked = Api(), []
+    window = webview.create_window("Caret check", (WEB / "index.html").as_uri() + "#main", js_api=api, hidden=True)
+
+    def look():
+        if window.events.loaded.wait(60):
+            for _ in range(50):
+                time.sleep(0.2)
+                if window.evaluate_js("document.querySelector('#root').childElementCount") and api._worker.submit(apps.load_apps).result():
+                    worked.append(True)
+                    break
+        window.destroy()
+    webview.start(look)
+    if not worked:
+        return 1
+    if models.installed():
+        with models.load(job="write") as model:
+            return 0 if models.check_steps(model).good else 2
+    return 0
 
 
 def start(hidden: bool = False) -> int:

@@ -8,7 +8,7 @@ const App = {
 
   async start() {
     this.api = window.pywebview.api;
-    this.state = { page: "home", search: "", filter: "all", step: 0, setupStep: 0, expanded: false, reads: null, stopping: false, job: null, jobError: "", checked: null, found: {}, note: "", ...await this.api.state() };
+    this.state = { page: "home", search: "", filter: "all", step: 0, setupStep: 0, expanded: false, reads: null, stopping: false, job: null, jobError: "", checked: null, found: {}, keyRefused: false, note: "", ...await this.api.state() };
     this.applyTheme();
     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => this.applyTheme());
     setInterval(() => this.tick(), 1000);

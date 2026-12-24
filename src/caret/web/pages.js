@@ -33,6 +33,7 @@ function shortcut(keys) {
 }
 
 function keyNotice(app) {
+  if (app.state.keyRefused) return notice("warn", "alert", "That shortcut can't be used", "It's taken, or it needs at least two of Ctrl, Alt and Shift. Caret kept the one you had.");
   return app.state.keyProblems.length > 0 && notice("warn", "alert", "A shortcut isn't working", "Another app already uses it. Pick a different one in Settings.",
     app.state.page !== "settings" && button("Open Settings", { onClick: () => app.go("settings") }));
 }
@@ -250,11 +251,12 @@ function setupWindow(app) {
       point("shieldCheck", "Private", "The AI runs on this PC. No account and no key."),
       point("shield", "You stay in charge", "Caret asks before it sends, buys, deletes or installs anything."),
       point("stop", "Stop at any time", ["Press ", shortcut(state.settings.stop_keys), " from any app."]),
-      point("download", "One download", "The AI models are about 6 GB. After that, Caret only goes online to look something up, and it asks first.")),
+      point("download", "One download", "The AI models are about 6 GB. After that, Caret goes online only for things you ask for or agree to.")),
     jobNotice(app),
     h("div", { class: "setup-actions" }, button(state.job ? "Downloading…" : state.jobError ? "Try again" : "Download and set up", { kind: "primary", onClick: () => app.api.install(), disabled: !!state.job, focusKey: "setup-next" }))];
   const ready = () => [h("h1", null, "Caret is ready"),
     h("p", null, "Press this from any app to open it. Click it to choose another."),
+    keyNotice(app),
     h("div", { class: "big-keys" }, keyRecorder(app, "open_keys")),
     h("p", null, state.card ? `It will use your ${state.card}, and the processor when the card is busy.` : "It will use your processor, so some decisions can take several seconds."),
     h("div", { class: "panel sample" }, icon("arrow"), h("span", null, state.suggestions[0])),

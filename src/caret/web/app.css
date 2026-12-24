@@ -126,7 +126,7 @@ select { min-height: 32px; padding: 0 8px; background: var(--surface); border: 1
 .mark-ask { color: var(--warn); background: var(--warn-soft); }
 .pill-choice { display: flex; justify-content: flex-end; gap: 8px; padding: 0 12px 12px; }
 .ask-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 13px 15px 15px; }
-.ask-foot.is-list { flex-direction: column-reverse; }
+.ask-foot.is-list { flex-direction: column; }
 .ask-foot.is-list .btn { justify-content: flex-start; min-height: 36px; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .pill-more { padding: 10px 15px 12px; border-top: 1px solid var(--line); }
 .pill-steps li { display: flex; align-items: center; gap: 9px; padding: 4px 0; color: var(--muted); }

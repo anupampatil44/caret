@@ -1,17 +1,32 @@
 from caret import store
-from caret.app import SPARE_KEYS, Hotkeys
+from caret.app import SPARE_KEYS, Api, Hotkeys
 
 
-def test_shortcuts_need_ctrl_or_alt_and_a_known_key():
+def test_shortcuts_need_two_held_keys_and_a_known_key():
     assert Hotkeys.parse("alt+shift+space") == (5, 0x20)
     assert Hotkeys.parse("ctrl+alt+k") == (3, ord("K"))
     assert Hotkeys.parse("f5") is None
     assert Hotkeys.parse("shift+a") is None
     assert Hotkeys.parse("win+r") is None
     assert Hotkeys.parse("") is None
+    for everyday in ("ctrl+c", "alt+tab", "alt+f4"):
+        assert Hotkeys.parse(everyday) is None
 
 
 def test_every_default_and_spare_shortcut_is_valid():
     for name, spare in SPARE_KEYS.items():
         assert store.DEFAULTS[name] == spare[0]
         assert all(Hotkeys.parse(keys) for keys in spare)
+
+
+def test_a_refused_shortcut_keeps_the_one_that_worked(monkeypatch, tmp_path):
+    monkeypatch.setattr(store, "SETTINGS", tmp_path / "settings.json")
+    store.save("open_keys", "ctrl+alt+shift+f11")
+    store.save("stop_keys", "ctrl+alt+shift+f12")
+    api, pushed = Api(), {}
+    monkeypatch.setattr(api, "_push", lambda **changes: pushed.update(changes))
+    for refused in ("ctrl+c", "ctrl+alt+shift+f12"):  # an everyday shortcut, and the one Stop uses
+        api.save_setting("open_keys", refused)
+        assert pushed["keyRefused"] and store.settings()["open_keys"] == "ctrl+alt+shift+f11"
+    api.save_setting("open_keys", "ctrl+alt+shift+f10")
+    assert not pushed["keyRefused"] and store.settings()["open_keys"] == "ctrl+alt+shift+f10"

@@ -1,0 +1,54 @@
+# Tests every change. A tag such as v1.0.0 also publishes the installer as a release.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install ".[dev]"
+      - run: python -m pytest -q
+
+  installer:
+    needs: test
+    runs-on: windows-latest
+    permissions:
+      contents: write # to create the release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check that the tag matches the version
+        if: github.ref_type == 'tag'
+        run: |
+          $version = python -c "import sys; sys.path.insert(0, 'src'); import caret; print(caret.__version__)"
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME does not match version $version" }
+      - name: Get Inno Setup
+        run: if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --yes --no-progress }
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File installer\build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Caret-Setup
+          path: dist/Caret-Setup-*.exe
+          if-no-files-found: error
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $file = (Get-Item dist\Caret-Setup-*.exe).FullName
+          "$((Get-FileHash $file).Hash.ToLower())  $(Split-Path $file -Leaf)" | Set-Content dist\SHA256.txt
+          gh release create $env:GITHUB_REF_NAME $file dist\SHA256.txt --title "Caret $env:GITHUB_REF_NAME" --generate-notes
