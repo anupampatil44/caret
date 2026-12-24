@@ -326,7 +326,7 @@ def check_steps(model: LocalModel) -> Report:
 
 def check(model: LocalModel) -> Report:
     """Six easy decisions with known answers. It catches models that don't work, not ones that are only average:
-    d3-lite gets all six but only 12 of 24 in benchmarks/pipeline.py."""
+    d3-lite gets all six but only 12 of 24 in benchmarks/picker.py."""
     model.start()
     right, started = 0, time.perf_counter()
     for question, state, options, wanted in _CHECKS:

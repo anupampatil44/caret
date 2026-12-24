@@ -1,6 +1,6 @@
 """How often the model finds the right Windows setting when it is asked for in everyday words.
 
-    python benchmarks/settings_words.py [--processor]
+    python benchmarks/settings.py [--processor]
 """
 
 import argparse
