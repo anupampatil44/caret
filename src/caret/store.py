@@ -10,7 +10,7 @@ from pathlib import Path
 from caret.runtime import HOME
 
 SETTINGS, HISTORY = HOME / "settings.json", HOME / "history.jsonl"
-DEFAULTS = {"theme": "system", "gpu": True, "every_step": False, "open_keys": "alt+shift+space", "stop_keys": "alt+shift+backspace", "ready": False, "permissions": {}}
+DEFAULTS = {"theme": "system", "gpu": True, "every_step": False, "web_help": True, "open_keys": "alt+shift+space", "stop_keys": "alt+shift+backspace", "ready": False, "permissions": {}}
 
 
 def settings() -> dict:

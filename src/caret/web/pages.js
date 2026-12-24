@@ -112,7 +112,8 @@ function runPage(app, runId) {
           h("span", { class: "step-dot" }), h("span", { class: "step-text" }, h("span", { class: "step-title" }, step.title), h("span", { class: "step-sub" }, `${step.app} · ${elapsed(step.at)}`)))))),
       h("section", { class: "panel sent", "aria-label": "What Caret read", "aria-live": "polite" },
         h("h2", null, "What Caret read"),
-        notice("private", "shieldCheck", "Nothing left this PC", "The models read this text here."),
+        run.steps[chosen].app === "Web" ? notice("warn", "alert", "This step used the internet", "You agreed to send the words in its title. This is what came back.")
+          : notice("private", "shieldCheck", "Read on this PC", "The models read this text here. It wasn't sent to an AI service."),
         read ? h("pre", { tabindex: "0" }, read)
           : h("p", { class: "muted" }, state.reads ? "This step didn't need to read anything." : "This text is kept only until Caret closes, so it's gone for this task."))),
   ];
@@ -219,6 +220,7 @@ function settingsPage(app) {
     group("Approvals",
       row("Ask before every step", "Sending, buying, deleting, installing and signing in always need your approval.", toggle("Ask before every step", settings.every_step, (value) => app.setting("every_step", value), "every"))),
     group("Privacy",
+      row("Web help", "When Caret doesn't understand something, it can offer a web search. It shows you the exact words and asks every time.", toggle("Web help", settings.web_help, (value) => app.setting("web_help", value), "web-help")),
       row("Delete history", "Removes every saved task from this PC.", button("Delete", { kind: "danger", onClick: () => app.api.delete_history(), disabled: !app.state.runs.length }))),
     h("p", { class: "version" }, `Caret ${app.state.version}`),
   ];
@@ -248,7 +250,7 @@ function setupWindow(app) {
       point("shieldCheck", "Private", "The AI runs on this PC. No account and no key."),
       point("shield", "You stay in charge", "Caret asks before it sends, buys, deletes or installs anything."),
       point("stop", "Stop at any time", ["Press ", shortcut(state.settings.stop_keys), " from any app."]),
-      point("download", "One download", "The AI models are about 6 GB. After that, Caret works offline.")),
+      point("download", "One download", "The AI models are about 6 GB. After that, Caret only goes online to look something up, and it asks first.")),
     jobNotice(app),
     h("div", { class: "setup-actions" }, button(state.job ? "Downloading…" : state.jobError ? "Try again" : "Download and set up", { kind: "primary", onClick: () => app.api.install(), disabled: !!state.job, focusKey: "setup-next" }))];
   const ready = () => [h("h1", null, "Caret is ready"),

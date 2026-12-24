@@ -452,7 +452,7 @@ def _search_site(site: str, words: str, browser: str) -> Plan:
 
 
 def web_search(words: str) -> Plan:
-    """Shows results in the browser for the user to choose from. Caret never reads them, so no page can give it instructions."""
+    """Shows results in the browser for the user to read. Caret doesn't read them."""
     return _browse("duckduckgo.com/?q=" + quote_plus(words), "web search", "")
 
 

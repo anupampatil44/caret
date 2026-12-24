@@ -2,7 +2,7 @@
 
     python benchmarks/vague.py [--processor] [--show] [model.gguf ...]
 
-right = it would do what was meant, unsure = it would say it doesn't know or ask, wrong = it would do something else.
+right = it would do what was meant, unsure = it would ask what was meant, or say it doesn't know, wrong = it would do something else.
 The apps are a fixed list, so results don't depend on the PC.
 """
 
@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from caret import actions, apps, planner  # noqa: E402
-from caret.agent import Task, recipe  # noqa: E402
+from caret.agent import Confused, Task, recipe  # noqa: E402
 from caret.models import FOLDER, PLANNER  # noqa: E402
 from caret.runtime import LocalModel, ModelError  # noqa: E402
 
@@ -67,7 +67,7 @@ CASES = [
 
 def outcome(model, request: str) -> list[str]:
     """What each step would do, in words. Raises ModelError when Caret would say it isn't sure."""
-    engine = type("Engine", (), {"write": lambda self: model})()
+    engine = type("Engine", (), {"write": lambda self: model, "decide": lambda self: None})()
     task = Task(request, None, engine, None, None, None, None, threading.Event())
     results = []
     for step in task._steps():
@@ -95,6 +95,7 @@ if __name__ == "__main__":
     options = parser.parse_args()
     installed = tuple(apps.App(name, name) for name in APPS)
     apps.load_apps = lambda: installed
+    actions.plan_with_model = lambda *_: None  # the settings guess has its own benchmark
     for name in options.models:
         good, unsure, times = 0, 0, []
         try:
@@ -104,7 +105,7 @@ if __name__ == "__main__":
                     started = time.perf_counter()
                     try:
                         results, sure = outcome(model, request), True
-                    except ModelError as error:
+                    except (ModelError, Confused) as error:
                         results, sure = [str(error)], False
                     times.append(time.perf_counter() - started)
                     passed = right(results, wanted) if sure else wanted == UNSURE

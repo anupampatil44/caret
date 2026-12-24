@@ -90,12 +90,12 @@ function runningPill(app) {
 }
 
 function askCard(app, clock) {
-  const { title, facts, answers } = app.state.current.ask;
+  const { title, facts, answers, no } = app.state.current.ask;
   return h("main", { class: "surface pill", role: "alertdialog", "aria-labelledby": "ask-title", "aria-describedby": "ask-facts" },
     h("div", { class: "pill-top" }, h("span", { class: "mark mark-ask" }, icon("shield", 16)),
       h("div", { class: "pill-text" }, h("div", { class: "pill-title", id: "ask-title" }, title), h("div", { class: "pill-detail" }, "Caret waits until you choose.")), clock),
     facts.length > 0 && h("dl", { class: "facts", id: "ask-facts" }, facts.map(([name, value]) => [h("dt", null, name), h("dd", null, value)])),
     h("div", { class: answers.length > 2 ? "ask-foot is-list" : "ask-foot" },
-      button("No", { onClick: () => app.api.answer("no"), focusKey: "deny" }),
+      button(no, { onClick: () => app.api.answer("no"), focusKey: "deny" }),
       answers.map(([value, label], index) => button(label, { kind: index === 0 && answers.length < 3 ? "primary" : "secondary", onClick: () => app.api.answer(value), focusKey: `answer-${index}` }))));
 }

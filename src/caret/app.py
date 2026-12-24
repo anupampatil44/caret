@@ -130,7 +130,7 @@ class Api:
     def _work(self, request: str) -> None:
         current = self._current
         try:
-            task = Task(request, self._target, self._engine, self._told, self._ask, store.permission, self._remember, self._stop, self._settings["every_step"])
+            task = Task(request, self._target, self._engine, self._told, self._ask, store.permission, self._remember, self._stop, self._settings["every_step"], self._settings["web_help"])
             result = task.run()
             self._undo = result.undo
             seconds = round(time.time() - current["started"], 1)
@@ -154,7 +154,7 @@ class Api:
     def _ask(self, question: Ask) -> str:
         self._answered.clear()
         self._answer = "no"
-        self._current.update(status="asking", ask={"title": question.title, "facts": question.facts, "answers": question.answers})
+        self._current.update(status="asking", ask={"title": question.title, "facts": question.facts, "answers": question.answers, "no": question.no})
         self._push(current=self._current)
         self._place("pill")
         self._answered.wait()
