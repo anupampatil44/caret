@@ -1,91 +1,158 @@
-from pathlib import Path
+import os
+import subprocess
 
 import pytest
 
-from harness.actions import parse_action, to_sendkeys
-from harness.errors import ParseError
-from harness.guard import guard
-from harness.observe import Element, Observation
-from harness.prompt import format_observation
+from caret import actions
+from caret.actions import ActionError, Plan, Question, plan
 
 
-def observation(*elements: Element) -> Observation:
-    return Observation("Demo", "demo.exe", 1, list(elements))
+@pytest.fixture
+def folders(tmp_path):
+    made = {name: tmp_path / name.title() for name in ("desktop", "documents", "downloads")}
+    for folder in made.values():
+        folder.mkdir()
+    (made["downloads"] / "invoice-may.pdf").write_text("may")
+    (made["downloads"] / "notes.txt").write_text("notes")
+    (made["documents"] / "Bills").mkdir()
+    return made
 
 
-def test_parse_fenced_action():
-    action = parse_action('```json\n{"action":"click","id":"3"}\n```')
-    assert action.name == "click"
-    assert action.id == 3
+def test_rename_and_undo(folders):
+    job = plan("Please rename invoice-may.pdf to may.pdf.", folders)
+    assert (folders["downloads"] / "invoice-may.pdf").exists()  # planning changes nothing
+    assert not job.approve
+    done = job.run()
+    assert (folders["downloads"] / "may.pdf").read_text() == "may"
+    done.undo()
+    assert (folders["downloads"] / "invoice-may.pdf").exists()
 
 
-def test_parse_action_with_preamble():
-    action = parse_action('Next step:\n{"action":"done","message":"saved"}')
-    assert action.name == "done"
-    assert action.message == "saved"
+def test_rename_keeps_the_file_type(folders):
+    assert plan("rename notes to ideas", folders).summary == "Rename notes.txt to ideas.txt"
+    assert "file type" in plan("rename notes.txt to notes.md", folders).approve
+    with pytest.raises(ActionError, match="program"):
+        plan("rename notes.txt to notes.bat", folders)
 
 
-def test_sendkeys_modifiers_are_stable():
-    assert to_sendkeys("shift+ctrl+a") == "{Ctrl}{Shift}a"
-    assert to_sendkeys("ctrl+enter") == "{Ctrl}{Enter}"
-    assert to_sendkeys("f5") == "{F5}"
+@pytest.mark.parametrize("name", ["..\\evil.txt", "a/b.txt", "con.txt", "x?.txt", "C:\\x.txt"])
+def test_unsafe_new_names_are_refused(folders, name):
+    with pytest.raises(ActionError):
+        plan(f"rename notes.txt to {name}", folders)
 
 
-def test_windows_key_is_rejected():
-    with pytest.raises(ParseError):
-        to_sendkeys("win+e")
+def test_move_and_copy(folders):
+    plan("move notes.txt from downloads to my Bills folder", folders).run()
+    assert (folders["documents"] / "Bills" / "notes.txt").exists()
+    plan("copy invoice-may.pdf to the desktop", folders).run()
+    assert (folders["desktop"] / "invoice-may.pdf").exists() and (folders["downloads"] / "invoice-may.pdf").exists()
 
 
-def test_password_field_is_hidden_and_refused():
-    element = Element(1, "Edit", "Password", "hunter2", secret=True, enabled=True)
-    text = format_observation(observation(element))
-    assert "hunter2" not in text
-    assert "(hidden)" in text
-    verdict = guard(parse_action('{"action":"type","id":1,"text":"nope"}'), observation(element))
-    assert not verdict.ok
+def test_nothing_is_ever_replaced(folders):
+    (folders["desktop"] / "notes.txt").write_text("keep me")
+    with pytest.raises(ActionError, match="won't replace"):
+        plan("move notes.txt from downloads to desktop", folders)
+    (folders["desktop"] / "notes.txt").unlink()
+    job = plan("move notes.txt to desktop", folders)
+    (folders["desktop"] / "notes.txt").write_text("appeared later")
+    with pytest.raises(ActionError):
+        job.run()
+    assert (folders["desktop"] / "notes.txt").read_text() == "appeared later"
+    assert (folders["downloads"] / "notes.txt").exists()
 
 
-def test_type_requires_an_editable_control():
-    button = Element(2, "Button", "Save", enabled=True)
-    verdict = guard(parse_action('{"action":"set_value","id":2,"text":"x"}'), observation(button))
-    assert not verdict.ok
+def test_same_name_twice_asks_which(folders):
+    (folders["desktop"] / "notes.txt").write_text("other")
+    question = plan("delete notes.txt", folders)
+    assert isinstance(question, Question) and len(question.options) == 2
+    assert isinstance(plan("delete notes.txt in downloads", folders), Plan)
 
 
-def test_missing_id_is_refused():
-    button = Element(2, "Button", "Save", enabled=True)
-    verdict = guard(parse_action('{"action":"click","id":9}'), observation(button))
-    assert not verdict.ok
+def test_delete_needs_approval_and_the_same_file(folders, monkeypatch):
+    job = plan("delete notes.txt", folders)
+    assert job.approve
+    (folders["downloads"] / "notes.txt").write_text("changed after asking")
+    with pytest.raises(ActionError, match="changed"):
+        job.run()
+    assert (folders["downloads"] / "notes.txt").exists()
 
 
-def test_disabled_control_is_refused():
-    button = Element(2, "Button", "Save", enabled=False)
-    verdict = guard(parse_action('{"action":"click","id":2}'), observation(button))
-    assert not verdict.ok
+def test_delete_asks_windows_for_the_recycle_bin(folders, monkeypatch):
+    asked = []
+
+    def windows(pointer):
+        asked.append((pointer._obj.pFrom, pointer._obj.wFunc, pointer._obj.fFlags))
+        os.unlink(pointer._obj.pFrom)
+        return 0
+    monkeypatch.setattr(actions.ctypes.windll.shell32, "SHFileOperationW", windows)
+    plan("delete notes.txt", folders).run()
+    (path, work, flags), = asked
+    assert path == str(folders["downloads"] / "notes.txt") and work == 3
+    assert flags & 0x0040  # allow undo, which is what sends it to the Recycle Bin
 
 
-def test_done_ignores_a_stale_id():
-    button = Element(2, "Button", "Save", enabled=True)
-    verdict = guard(parse_action('{"action":"done","message":"ok","id":99}'), observation(button))
-    assert verdict.ok
+def test_files_outside_personal_folders_are_refused(folders, tmp_path):
+    (tmp_path / "secret.txt").write_text("x")
+    for request in (f"delete {tmp_path / 'secret.txt'}", rf"delete {folders['desktop']}\..\secret.txt", r"open C:\Windows\win.ini"):
+        with pytest.raises(ActionError, match="personal folders"):
+            plan(request, folders)
 
 
-def test_table_strips_pipes_and_newlines():
-    element = Element(1, "Text", "A|B", "x\ny")
-    line = format_observation(observation(element)).splitlines()[-1]
-    assert "A/B" in line
-    assert "x y" in line
-    assert "\n" not in line
+def test_links_out_are_not_followed(folders, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "private.txt").write_text("x")
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(folders["documents"] / "link"), str(outside)], check=True, capture_output=True)
+    with pytest.raises(ActionError, match="couldn't find"):
+        plan("delete private.txt", folders)
+    with pytest.raises(ActionError, match="personal folders"):
+        plan(f"delete {folders['documents'] / 'link' / 'private.txt'}", folders)
 
 
-def test_repo_does_not_contain_a_real_key():
-    root = Path(__file__).resolve().parents[1]
-    skip = {".venv", ".git", "__pycache__", ".pytest_cache", "build", "dist"}
-    for path in root.rglob("*"):
-        if any(part in skip for part in path.parts) or not path.is_file():
-            continue
-        if path.name == ".env":
-            continue
-        if path.stat().st_size > 1_000_000:
-            continue
-        text = path.read_text(encoding="utf-8", errors="ignore")
-        assert "AI" + "zaSy" not in text, path
+@pytest.mark.parametrize("request_text", [
+    "rename notes.txt to b.txt and email it to Sam", "delete notes.txt, then empty the bin", "don't delete notes.txt", "open Notepad and write hello",
+    "email Sam about lunch", "find a good pizza place", "should I delete notes.txt or keep it",
+])
+def test_requests_it_does_not_fully_understand_are_left_alone(folders, request_text):
+    assert plan(request_text, folders) is None
+
+
+def test_new_folder_and_note(folders):
+    plan("create a folder called Taxes in documents", folders).run()
+    assert (folders["documents"] / "Taxes").is_dir()
+    done = plan('write "buy milk" to groceries on the desktop', folders).run()
+    assert (folders["desktop"] / "groceries.txt").read_text() == "buy milk\n"
+    assert done.undo
+
+
+def test_programs_are_not_opened(folders):
+    (folders["downloads"] / "setup.exe").write_text("x")
+    with pytest.raises(ActionError, match="programs"):
+        plan("open setup.exe", folders)
+    assert plan("open invoice-may.pdf", folders).summary == "Open invoice-may.pdf"
+
+
+def test_settings_and_websites(folders):
+    assert plan("turn on dark mode", folders).summary == "Turn on dark mode"
+    assert plan("turn off dark mode", folders).summary == "Turn on light mode"
+    page = plan("change my desktop wallpaper", folders)
+    assert page.summary == "Open Background settings" and not page.finishes
+    assert plan("check for windows updates", folders).summary == "Open Windows Update settings"
+    assert plan("go to wikipedia.org", folders).summary == "Open wikipedia.org in your browser"
+
+
+@pytest.mark.parametrize("request_text, sure, expected", [
+    ("my eyes hurt, make it dark", 0.9, "Turn on dark mode"), ("my eyes hurt, make it dark", 0.4, None),
+    ("don't make it dark", 0.9, None), ("make it dark and email Sam", 0.9, None),
+])
+def test_model_only_changes_the_theme_for_a_plain_request(request_text, sure, expected):
+    class Model:
+        def ask(self, state, question, options):
+            return [sure if option == actions.DARK else 0.0 for option in options]
+    job = actions.plan_with_model(Model(), request_text)
+    assert (job and job.summary) == expected
+
+
+def test_personal_folders_come_from_windows():
+    found = actions.personal_folders()
+    assert "documents" in found and all(os.path.isabs(path) for path in found.values())

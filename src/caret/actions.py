@@ -40,16 +40,24 @@ class Plan:
     detail: str = ""
     approve: str = ""
     finishes: bool = True  # False when this only gets to the right place, such as a settings page
+    opens: str = ""  # the app or page whose window comes up, so a later step can work in it
 
 
 @dataclass(frozen=True)
 class Question:
+    """Several items share a name. `name` is the part of the request to replace with the chosen path."""
+
     text: str
-    options: tuple[str, ...] = ()
+    options: tuple[str, ...]
+    name: str
 
 
 class ActionError(Exception):
     """The action was refused or failed. The message is safe to show."""
+
+
+class NotFound(ActionError):
+    pass
 
 
 # Folders ---------------------------------------------------------------------
@@ -190,9 +198,9 @@ def _locate(text: str, folders: dict[str, Path], *, either: bool = True) -> Path
         return path
     found = _find(name, roots) or (_find(name, roots, folder=True) if either else [])
     if not found:
-        raise ActionError(f"I couldn't find “{name}” in your personal folders.")
+        raise NotFound(f"I couldn't find “{name}” in your personal folders.")
     if len(found) > 1:
-        return Question(f"I found {len(found)} items called “{name}”. Which one?", tuple(str(path) for path in found[:8]))
+        return Question(f"I found {len(found)} items called “{name}”. Which one?", tuple(str(path) for path in found[:8]), name)
     if not _inside(found[0], folders):
         raise ActionError("That item isn't really in your personal folders, so Caret won't touch it.")
     return found[0]
@@ -202,11 +210,15 @@ def _target_folder(text: str, folders: dict[str, Path]) -> Path | Question:
     if known := _known(text, folders):
         return known
     name = re.sub(r"^(?:my|the)\s+|\s+folder$", "", _bare(text), flags=re.IGNORECASE)
-    found = _find(name, list(folders.values()), folder=True)
+    if "\\" in name:
+        if not Path(name).is_dir() or not _inside(Path(name), folders):
+            raise ActionError("Caret only works with files in your personal folders, such as Documents and Downloads.")
+        return Path(name)
+    found = _find(_bare(text), list(folders.values()), folder=True) or _find(name, list(folders.values()), folder=True)
     if not found:
-        raise ActionError(f"I couldn't find a folder called “{name}”.")
+        raise NotFound(f"I couldn't find a folder called “{name}”.")
     if len(found) > 1:
-        return Question(f"I found {len(found)} folders called “{name}”. Which one?", tuple(str(path) for path in found[:8]))
+        return Question(f"I found {len(found)} folders called “{name}”. Which one?", tuple(str(path) for path in found[:8]), name)
     return found[0]
 
 
@@ -345,21 +357,21 @@ def _show(what: str, folders: dict[str, Path]) -> Plan | Question | None:
 def _open(what: str, folders: dict[str, Path]) -> Plan | Question | None:
     name = _bare(what)
     if folder := _known(name, folders):
-        return Plan(f"Open {folder.name}", lambda: _start(str(folder), folder.name))
+        return Plan(f"Open {folder.name}", lambda: _start(str(folder), folder.name), opens=folder.name)
     if re.fullmatch(r"(?:https?://)?(?:[a-z0-9-]+\.)+(?:com|org|net|io|gov|edu|dev|app|co|uk|in|ai|me|tv|info)(?:/\S*)?", name, re.IGNORECASE):
         address = name if "://" in name else f"https://{name}"
-        return Plan(f"Open {name} in your browser", lambda: _start(address, name))
+        return Plan(f"Open {name} in your browser", lambda: _start(address, name), opens=name)
     if re.search(r"\.\w{2,5}(?: |$)", name) or "\\" in name:
         source = _locate(what, folders, either=False)
         if isinstance(source, Question):
             return source
         if source.suffix.casefold() in _PROGRAMS:
             raise ActionError("Caret doesn't run programs or scripts from your files. Open it yourself if you trust it.")
-        return Plan(f"Open {source.name}", lambda: _start(str(source), source.name), f"In {source.parent}")
+        return Plan(f"Open {source.name}", lambda: _start(str(source), source.name), f"In {source.parent}", opens=source.stem)
     app = resolve_app(re.sub(r"^(?:the )|(?: app)$", "", name, flags=re.IGNORECASE))
     if app is None:
         return None
-    return Plan(f"Open {app.name}", lambda: _start(app.target, app.name))
+    return Plan(f"Open {app.name}", lambda: _start(app.target, app.name), opens=app.name)
 
 
 # Settings --------------------------------------------------------------------
@@ -396,7 +408,7 @@ def _setting(text: str) -> Plan | None:
         return _theme(dark=False)
     for name, (_, words) in PAGES.items():
         if re.fullmatch(rf"(?:(?:turn|switch) (?:on|off)|open|show|go to|change|adjust|check(?: for)?|set) (?:my |the )?{words}(?: settings?)?", text, re.IGNORECASE):
-            return _page(name)
+            return _page(name, finishes=bool(re.match(r"(?:open|show|go to|check)\b", text, re.IGNORECASE)))
     return None
 
 
@@ -415,9 +427,9 @@ def plan_with_model(model, request: str) -> Plan | None:
     return _theme(options[best] == DARK)
 
 
-def _page(name: str) -> Plan:
+def _page(name: str, finishes: bool = False) -> Plan:
     title = name.split(" (")[0]
-    return Plan(f"Open {title} settings", lambda: _start(PAGES[name][0], f"{title} settings"), finishes=False)
+    return Plan(f"Open {title} settings", lambda: _start(PAGES[name][0], f"{title} settings"), finishes=finishes, opens="Settings")
 
 
 _THEME = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"

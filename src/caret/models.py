@@ -1,4 +1,4 @@
-"""Which decision model Caret uses: the recommended one, or any other from Hugging Face.
+"""The models Caret uses: a decision model you can change, and a language model that plans steps.
 
 Only .gguf model files are downloaded. Nothing in a repository is ever run.
 """
@@ -16,12 +16,13 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from caret.picker import CLEAR, NEXT, PRESENT
-from caret.runtime import HOME, LocalModel, ModelError
+from caret.runtime import BUILD, HOME, SERVER, LocalModel, ModelError
 
 FOLDER = HOME / "models"
 CHOSEN = HOME / "models.json"
@@ -41,13 +42,21 @@ class Source:
 
     @property
     def path(self) -> Path:
-        if self == RECOMMENDED:
+        if self in BUILT_IN:
             return FOLDER / self.file
         return FOLDER / "added" / self.repo.replace("/", "--") / Path(self.file).name
 
 
 RECOMMENDED = Source("mradermacher/OneJev1.6-4B-GGUF", "3465581343d8cbae3a63de5bb60629a5cd8387cb", "OneJev1.6-4B.Q4_K_M.gguf",
                      2708805024, "8a12b976e7d2ea60fb603720ce07e2ef5e85b9b8a2a5519cb0bf2cc72aacac8d", "apache-2.0")
+SMALLER = Source("mradermacher/OneJev1.6-0.8B-GGUF", "6d88aee6cb19c7999924063be57ded2e27d022e0", "OneJev1.6-0.8B.Q8_0.gguf",
+                 811844096, "1225c4f8d907636c2d4725ae5ca33a2ba32a64e84efc6a09052839790970b3ae", "apache-2.0")
+PLANNER = Source("unsloth/Qwen3.5-2B-GGUF", "f6d5376be1edb4d416d56da11e5397a961aca8ae", "Qwen3.5-2B-Q4_K_M.gguf",
+                 1280835840, "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223", "apache-2.0")
+BUILT_IN = (RECOMMENDED, SMALLER, PLANNER)
+# This build has the processor and graphics card versions in one download.
+ENGINE = (f"https://github.com/ggml-org/llama.cpp/releases/download/{BUILD}/llama-{BUILD}-bin-win-vulkan-x64.zip",
+          31161472, "4e82d3af94b8f50085916fd837c54f2e1b9f5d15a3aba3fceeaec718d0e2d6ae")
 
 
 @dataclass(frozen=True)
@@ -111,21 +120,24 @@ def parse(text: str) -> tuple[str, str]:
 
 def download(source: Source, progress: Callable[[int, int], None] = lambda done, size: None) -> Path:
     """Resumes if interrupted, and keeps the file only if its fingerprint matches."""
-    target = source.path
-    if target.is_file() and target.stat().st_size == source.size and fingerprint(target) == source.sha256:
-        return target
     if source.size > _memory():
         raise ModelError("That model is bigger than this PC's memory. Pick a smaller one.")
+    address = f"{SITE}/{source.repo}/resolve/{source.revision}/{urllib.parse.quote(source.file)}"
+    return _fetch(address, source.path, source.size, source.sha256, progress)
+
+
+def _fetch(address: str, target: Path, size: int, sha256: str, progress: Callable[[int, int], None]) -> Path:
+    if target.is_file() and target.stat().st_size == size and fingerprint(target) == sha256:
+        return target
     target.parent.mkdir(parents=True, exist_ok=True)
     part = target.with_name(target.name + ".part")
     have = part.stat().st_size if part.is_file() else 0
-    if have > source.size:
+    if have > size:
         part.unlink()
         have = 0
-    if shutil.disk_usage(target.parent).free < source.size - have + 1_000_000_000:
+    if shutil.disk_usage(target.parent).free < size - have + 1_000_000_000:
         raise ModelError("There isn't enough free disk space for that model.")
-    if have < source.size:
-        address = f"{SITE}/{source.repo}/resolve/{source.revision}/{urllib.parse.quote(source.file)}"
+    if have < size:
         try:
             with urllib.request.urlopen(urllib.request.Request(address, headers={"Range": f"bytes={have}-"} if have else {}), timeout=60) as reply:
                 if have and reply.status != 206:
@@ -133,15 +145,15 @@ def download(source: Source, progress: Callable[[int, int], None] = lambda done,
                 with open(part, "ab" if have else "wb") as file:
                     while block := reply.read(1 << 20):
                         have += len(block)
-                        if have > source.size:
+                        if have > size:
                             raise ModelError("That download didn't match what Hugging Face lists.")
                         file.write(block)
-                        progress(have, source.size)
+                        progress(have, size)
         except OSError as error:
             raise ModelError("The download stopped. Try again and it will carry on from here.") from error
-    if have != source.size:
+    if have != size:
         raise ModelError("The download stopped early. Try again and it will carry on from here.")
-    if fingerprint(part) != source.sha256:
+    if fingerprint(part) != sha256:
         part.unlink()
         raise ModelError("The downloaded file didn't match its fingerprint, so it was deleted.")
     os.replace(part, target)
@@ -151,6 +163,28 @@ def download(source: Source, progress: Callable[[int, int], None] = lambda done,
 def fingerprint(path: Path) -> str:
     with open(path, "rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def installed() -> bool:
+    return SERVER.is_file() and chosen().path.is_file() and PLANNER.path.is_file()
+
+
+def install(progress: Callable[[int, int], None] = lambda done, size: None) -> None:
+    """Everything the first run needs, as one download with one progress bar."""
+    parts = [source for source in (chosen(), PLANNER) if not source.path.is_file()]
+    total, before = sum(source.size for source in parts) + (0 if SERVER.is_file() else ENGINE[1]), 0
+    if not SERVER.is_file():
+        archive = _fetch(ENGINE[0], HOME / "runtime" / "engine.zip", *ENGINE[1:], lambda done, _: progress(done, total))
+        unpacked = SERVER.parent.with_name("unpacking")
+        shutil.rmtree(unpacked, ignore_errors=True)
+        with zipfile.ZipFile(archive) as file:
+            file.extractall(unpacked)
+        os.replace(unpacked, SERVER.parent)  # so a half-unpacked engine is never used
+        archive.unlink()
+        before = ENGINE[1]
+    for source in parts:
+        download(source, lambda done, _, before=before: progress(before + done, total))
+        before += source.size
 
 
 # Reading and checking --------------------------------------------------------
@@ -238,6 +272,45 @@ def check(model: LocalModel) -> Report:
 # Choosing --------------------------------------------------------------------
 
 
+class Engine:
+    """Keeps up to two models ready, and frees their memory when nobody has used them for a while."""
+
+    REST = 600
+
+    def __init__(self, use_gpu: bool = True):
+        self.device = "auto" if use_gpu else None
+        self._running: dict[str, LocalModel] = {}
+        self._used = time.monotonic()
+
+    def decide(self) -> LocalModel:
+        return self._ready("decide", chosen())
+
+    def write(self) -> LocalModel:
+        return self._ready("write", PLANNER)
+
+    def _ready(self, job: str, source: Source) -> LocalModel:
+        self._used = time.monotonic()
+        model = self._running.get(job)
+        if model is None or model.model != source.path:
+            if model is not None:
+                model.close()
+            model = self._running[job] = load(source, self.device)
+        model.start()
+        return model
+
+    def runs_on(self) -> str:
+        return next((model.runs_on for model in self._running.values() if model.runs_on), "")
+
+    def rest(self) -> None:
+        if self._running and time.monotonic() - self._used > self.REST:
+            self.close()
+
+    def close(self) -> None:
+        for model in self._running.values():
+            model.close()
+        self._running.clear()
+
+
 def added() -> list[Source]:
     return [source for source in _read()["added"] if source.path.is_file()]
 
@@ -245,12 +318,12 @@ def added() -> list[Source]:
 def chosen() -> Source:
     """The model to use. Falls back to the recommended one if the chosen file has gone."""
     state = _read()
-    return next((source for source in state["added"] if source.sha256 == state["use"] and source.path.is_file()), RECOMMENDED)
+    return next((source for source in [SMALLER, *state["added"]] if source.sha256 == state["use"] and source.path.is_file()), RECOMMENDED)
 
 
 def use(source: Source) -> None:
     others = [item for item in _read()["added"] if item != source]
-    _write(others if source == RECOMMENDED else [*others, source], source.sha256)
+    _write(others if source in BUILT_IN else [*others, source], source.sha256)
 
 
 def remove(source: Source) -> None:
@@ -264,7 +337,7 @@ def remove(source: Source) -> None:
 def load(source: Source | None = None, device: str | None = "auto") -> LocalModel:
     source = source or chosen()
     if not source.path.is_file():
-        raise ModelError("The recommended model isn't on this PC yet. Run: python -m caret model use recommended")
+        raise ModelError("Caret's model isn't on this PC yet. Open Caret to download it.")
     return LocalModel(source.path, interface(source.path), device)
 
 

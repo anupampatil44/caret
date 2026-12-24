@@ -1,0 +1,441 @@
+"""Carries out one request.
+
+    request -> steps -> for each step: a built-in action, a known recipe, or the decision model
+                        choosing controls one at a time -> approval if risky -> do it -> check
+
+The models only ever suggest. This file decides what needs approval, and does the work.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Literal, Protocol
+
+from caret import actions, apps, hands, planner, screen
+from caret.picker import Choice, Model, choose
+from caret.screen import Control, Window
+
+MOST_CLICKS = 5  # per step
+FINISHED = ("Look at the task and what was done so far. Has the whole task been carried out?",
+            "yes: what was done completes the task", "no: something in the task still has to be done")
+# Never controlled, whatever the user's permissions say.
+OFF_LIMITS = re.compile(r"1password|bitwarden|keepass|lastpass|dashlane|nordpass|protonpass|credential|taskmgr|regedit|mmc|cmd\.exe|conhost|powershell|pwsh", re.IGNORECASE)
+RISKY = re.compile(r"\b(?:send|submit|post|publish|share|reply all|buy|pay|purchase|order|checkout|check out|book|subscribe|donate|transfer|delete|remove|erase|discard|clear all"
+                   r"|empty|reset|format|uninstall|install|update now|restart|shut down|sign (?:in|out|up)|log (?:in|out)|allow|accept|agree|confirm|authorize|replace"
+                   r"|overwrite|don['’]t save|yes|call|join)\b", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class Ask:
+    """Something the user must answer. `answers` are (value, label) pairs, with "no" always available."""
+
+    title: str
+    facts: list[tuple[str, str]]
+    answers: list[tuple[str, str]]
+
+
+@dataclass
+class Result:
+    status: Literal["done", "failed", "stopped"]
+    message: str
+    undo: list[Callable[[], None]] = field(default_factory=list)
+
+
+class Stopped(Exception):
+    pass
+
+
+class CannotDo(Exception):
+    """This step can't be done. The message is safe to show and says what to do next."""
+
+
+class Models(Protocol):
+    def decide(self) -> Model: ...
+    def write(self): ...
+
+
+@dataclass
+class Task:
+    request: str
+    window: Window | None  # the window the user was in when they asked
+    models: Models
+    tell: Callable[[str, str, str], None]  # (what happened, app, what was read)
+    ask: Callable[[Ask], str]
+    permission: Callable[[str], str]  # app -> "allow", "ask" or "never"
+    remember: Callable[[str, str], None]
+    stop: threading.Event
+    every_step: bool = False
+
+    def __post_init__(self):
+        self.undo: list[Callable[[], None]] = []
+        self.allowed: set[str] = set()
+        self.said: list[str] = []
+        self.opening: tuple[str, set[int]] | None = None
+        self.in_app = self.typed = False
+
+    def run(self) -> Result:
+        try:
+            steps = self._steps()
+            for number, step in enumerate(steps):
+                self._check()
+                if not self._do(step):
+                    left = steps[number + 1 :]
+                    self.said.append("Make the change there." + (f" I stopped before: {'; '.join(left)}." if left else ""))
+                    break
+            return Result("done", " ".join(self.said[-2:]), self.undo)
+        except Stopped:
+            return Result("stopped", "Stopped. Nothing more will happen.", self.undo)
+        except Exception as error:
+            # Every expected error carries a message written for the user. Anything else is a bug.
+            known = isinstance(error, (CannotDo, actions.ActionError, hands.HandsError, planner.ModelError))
+            return Result("failed", str(error) if known else f"Something went wrong inside Caret ({type(error).__name__}).", self.undo)
+
+    # Steps -------------------------------------------------------------------
+
+    def _steps(self) -> list[str]:
+        if not re.search(r"\b(?:and|then|after|before)\b|[,;]", self.request, re.IGNORECASE):
+            return [self.request]
+        try:
+            if actions.plan(self.request) is not None:
+                return [self.request]
+        except actions.ActionError:
+            return [self.request]
+        return self._simple_steps() or planner.split(self.models.write(), self.request)
+
+    def _simple_steps(self) -> list[str]:
+        """Split without a model when every part is something Caret already knows how to do."""
+        parts = [part.strip() for part in re.split(r",?\s+(?:and then|and|then)\s+|,\s+", self.request, flags=re.IGNORECASE)]
+        try:
+            return parts if all(recipe(part) or re.match(r"(?:click|tap|select|choose) ", part, re.IGNORECASE) or isinstance(actions.plan(part), actions.Plan) for part in parts) else []
+        except actions.ActionError:  # "move it to Documents" needs the model to say what "it" is
+            return []
+
+    def _do(self, step: str) -> bool:
+        """False when Caret could only get to the right place, and the user has to finish."""
+        job = self._built_in(step)
+        if job is None:
+            self._in_app(step)
+            return True
+        if job.approve or self.every_step:
+            self._approve(f"{job.summary}?", [("Where", job.detail)] if job.detail else [], job.approve)
+        self._check()
+        before = {window.handle for window in screen.list_windows()}
+        done = job.run()
+        if job.opens:
+            self.opening, self.in_app = (job.opens, before), True
+        if done.undo:
+            self.undo.insert(0, done.undo)
+        self._told(done.message, job.opens or "Files", job.detail)
+        return job.finishes
+
+    def _built_in(self, step: str) -> actions.Plan | None:
+        for _ in range(3):  # a rename or move can have two unclear names
+            try:
+                job = actions.plan(step)
+            except actions.NotFound:
+                if self.in_app and not re.search(r"\.\w{2,5}\b", step):
+                    return None  # "delete the second row" is about the app, not a file
+                raise
+            if not isinstance(job, actions.Question):
+                break
+            choice = self.ask(Ask(job.text, [], [(option, option) for option in job.options]))
+            self._check()
+            if choice not in job.options:
+                raise Stopped
+            step = re.sub(re.escape(job.name), lambda _: f'"{choice}"', step, count=1, flags=re.IGNORECASE)
+        else:
+            raise CannotDo("There are too many items with that name. Say which folder it's in.")
+        if job is None and not self.in_app and not recipe(step):
+            job = actions.plan_with_model(self.models.decide(), step)
+        return job
+
+    # Working inside an app ----------------------------------------------------
+
+    def _in_app(self, step: str) -> None:
+        if found := re.fullmatch(r"(?:open|launch|start) (?:the )?([\w .+-]+?)(?: app)?", step, re.IGNORECASE):
+            if not self.in_app:
+                raise CannotDo(f"I couldn't find an app called “{found[1]}”, or Caret isn't allowed to open it.")
+        window = self._window()
+        self._permit(window)
+        kind, *parts = recipe(step) or ("click",)
+        if kind == "sum" and "calc" in (window.process + window.title).casefold():
+            return self._calculate(window, parts[0])
+        if kind == "type":
+            return self._type(window, step, parts[0], parts[1])
+        if kind == "search":
+            return self._search(window, step, parts[0])
+        if kind == "press":
+            return self._press(window, parts[0])
+        if kind == "save":
+            return self._save(window, parts[0])
+        self._click(window, step)
+
+    def _window(self) -> Window:
+        if self.opening:
+            (name, before), self.opening = self.opening, None
+            self.window = self._wait_for(name, before)
+        if self.window is None or not self.window.exists:
+            raise CannotDo("Say which app to use, for example “open Notepad and…”.")
+        return self.window
+
+    def _wait_for(self, name: str, before: set[int]) -> Window:
+        """The window an app just opened, or already had. Windows may leave it behind others, so bring it forward."""
+        words = [word for word in re.findall(r"\w{3,}", name.casefold()) if word not in {"microsoft", "google", "www", "com", "org"}]
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            self._check()
+            time.sleep(0.3)
+            windows = [window for window in screen.list_windows() if window.pid != os.getpid()]
+            named = [window for window in windows if any(word in (window.title + window.process).casefold() for word in words)]
+            # Best first: new and named, then named (already open), then simply new, such as a browser showing a page.
+            for window in [*(w for w in named if w.handle not in before), *named, *(w for w in windows if w.handle not in before)]:
+                if self._read(window):
+                    hands.focus(window)
+                    return window
+            front = screen.front_window()
+            if "." in name and front and re.search(r"chrome|edge|firefox|brave|opera", front.process, re.IGNORECASE) and time.monotonic() > deadline - 9:
+                return front  # a new tab in a browser that was already open
+        raise CannotDo(f"{name} didn't open a window Caret can use.")
+
+    def _permit(self, window: Window) -> None:
+        app = app_name(window)
+        if OFF_LIMITS.search(window.process) or apps.BLOCKED.search(app):
+            raise CannotDo(f"Caret never controls {app}, to keep your PC safe.")
+        answer = "allow" if app in self.allowed else self.permission(app)
+        if answer == "never":
+            raise CannotDo(f"You've set {app} to Never. Change it in Permissions if you want Caret to use it.")
+        if answer == "ask":
+            choice = self.ask(Ask(f"Let Caret use {app}?", [("Task", self.request)], [("once", "Allow once"), ("always", "Always allow")]))
+            self._check()
+            if choice not in {"once", "always"}:
+                raise Stopped
+            if choice == "always":
+                self.remember(app, "allow")
+        self.allowed.add(app)
+
+    def _click(self, window: Window, step: str) -> None:
+        done: list[str] = []
+        for _ in range(MOST_CLICKS):
+            controls = self._read(window)
+            lines = [control.describe() for control in controls]
+            exact = named(step, controls) if not done else None
+            model = self.models.decide() if exact is None else None
+            choice = choose(model, step, window.title, lines, done) if model else Choice("act", exact)
+            self._check()
+            if choice.kind == "ask":
+                raise CannotDo("I'm not sure which item you mean. Say its exact name and try again.")
+            if choice.index is None:
+                if done:
+                    self.said.append("I couldn't tell if that finished it, so please check.")
+                    return
+                raise CannotDo(f"I couldn't find that in {app_name(window)}. Try naming the button or field you can see.")
+            control = controls[choice.index]
+            if control.kind in {"Edit", "Document"} and not done:
+                raise CannotDo("I found a text field, but not what to type. Put the words in quotes.")
+            if RISKY.search(control.name) or self.every_step:
+                self._approve(f"Press “{control.name}”?", [("App", app_name(window)), ("Task", step)], "Caret always asks before this kind of button.")
+            hands.click(window, control)
+            done.append(f"Used {control.describe()}")
+            self._told(f"Used “{control.name}”", app_name(window), "\n".join(lines))
+            window = self.window = self._settle(window, lines)
+            if model is None or model.yes({"task": step, "window": window.title, "done so far": done}, FINISHED) >= 0.5:
+                return
+        raise CannotDo("That took more steps than I expected, so I stopped. Try a smaller request.")
+
+    def _type(self, window: Window, step: str, text: str, where: str) -> None:
+        self._from_user(text)
+        if "notepad" in window.process.casefold():
+            window = self._empty_note(window)
+        control = self._field(window, step, where)
+        if self.every_step:
+            self._approve("Type this?", [("App", app_name(window)), ("Text", text)])
+        hands.fill(window, control, text)
+        self.typed = True
+        self._told(f"Typed {len(text)} characters", app_name(window), control.describe())
+
+    def _search(self, window: Window, step: str, text: str) -> None:
+        self._from_user(text)
+        hands.fill(window, self._field(window, step, "search"), text)
+        hands.press(window, "enter")
+        self._told(f"Searched for “{text}”", app_name(window), "")
+
+    def _press(self, window: Window, keys: str) -> None:
+        hands.parse_keys(keys)
+        # In a chat or a form, Enter sends what was just typed.
+        if self.every_step or (self.typed and "enter" in keys.casefold() and "notepad" not in window.process.casefold()):
+            self._approve(f"Press {keys}?", [("App", app_name(window))], "This may send what was typed.")
+        hands.press(window, keys)
+        self._told(f"Pressed {keys}", app_name(window), "")
+
+    def _calculate(self, window: Window, keys: str) -> None:
+        hands.press(window, "esc")
+        hands.write(window, keys + "=")
+        answer = ""
+        for _ in range(20):
+            time.sleep(0.1)
+            shown = hands.auto.WindowControl(Handle=window.handle).TextControl(AutomationId="CalculatorResults", searchDepth=12)
+            text = shown.Name if shown.Exists(0, 0) else ""
+            if text and text == answer:
+                break
+            answer = text
+        self._told(answer.replace("Display is", f"{keys} =") or f"Entered {keys}", app_name(window), answer)
+
+    def _save(self, window: Window, name: str) -> None:
+        """Save into Documents under a new name, and check the file is really there."""
+        if not name:
+            hands.press(window, "ctrl+s")
+            self._told("Pressed Save", app_name(window), "")
+            return
+        self._from_user(name)
+        folder = actions.personal_folders()["documents"]
+        target = folder / actions._new_name(name)
+        if any(item.stem.casefold() == target.stem.casefold() or item.name.casefold() == target.name.casefold() for item in folder.iterdir()):
+            raise CannotDo(f"Documents already has something called {name}. Pick another name.")
+        if self.every_step:
+            self._approve("Save this?", [("App", app_name(window)), ("To", str(target))])
+        for keys in ("ctrl+shift+s", "ctrl+s"):
+            hands.press(window, keys)
+            if (dialog := self._dialog(window)) is not None:
+                break
+        else:
+            raise CannotDo(f"{app_name(window)} didn't show a Save window.")
+        field = next((control for control in self._read(dialog) if control.kind == "Edit" and control.id == "1001"), None)
+        if field is None:
+            raise CannotDo("I couldn't find where to type the file name.")
+        hands.fill(dialog, field, str(target))
+        hands.press(dialog, "enter")
+        for _ in range(40):
+            time.sleep(0.1)
+            if saved := next((item for item in folder.iterdir() if item.name.casefold() == target.name.casefold() or item.stem.casefold() == target.name.casefold()), None):
+                self._told(f"Saved {saved.name} in {folder.name}", app_name(window), str(saved))
+                return
+        # Windows may be asking to replace a file. Answer No, then close the Save window.
+        for _ in range(2):
+            front = screen.front_window()
+            if front and front.pid == window.pid and front.handle != window.handle:
+                no = next((control for control in self._read(front) if control.id == "CommandButton_7"), None)
+                hands.click(front, no) if no else hands.press(front, "esc")
+                time.sleep(0.5)
+        raise CannotDo("It couldn't be saved under that name, so nothing was replaced. Try another name.")
+
+    # Helpers ------------------------------------------------------------------
+
+    def _dialog(self, window: Window) -> Window | None:
+        for _ in range(25):
+            time.sleep(0.1)
+            front = screen.front_window()
+            if front and front.handle != window.handle and re.search(r"\bsave\b", front.title, re.IGNORECASE):
+                return front
+        return None
+
+    def _empty_note(self, window: Window) -> Window:
+        """Notepad reopens old notes, so start a new tab instead of adding to one of them."""
+        page = next((control for control in self._read(window) if control.kind in {"Document", "Edit"}), None)
+        if self.in_app and page is not None and page.value and not self.typed:
+            hands.press(window, "ctrl+n")
+            window = self.window = self._settle(window, [])
+        return window
+
+    def _field(self, window: Window, step: str, where: str) -> Control:
+        fields = [control for control in self._read(window) if control.kind in {"Edit", "Document", "ComboBox"} and not control.password]
+        named = [control for control in fields if where and where.casefold() in control.name.casefold()]
+        if len(named) == 1 or len(fields) == 1:
+            return (named or fields)[0]
+        choice = choose(self.models.decide(), step, window.title, [control.describe() for control in named or fields]) if fields else None
+        if choice is None or choice.index is None:
+            raise CannotDo(f"I'm not sure where to type that in {app_name(window)}. Say the name of the field, such as “in the Subject field”.")
+        return (named or fields)[choice.index]
+
+    def _read(self, window: Window) -> list[Control]:
+        try:
+            return screen.read_controls(window)
+        except Exception as error:  # Windows reports a closing window in several ways
+            if window.exists:
+                raise CannotDo(f"{app_name(window)} doesn't let other apps read it. It may be running as administrator.") from error
+            raise CannotDo(f"{window.title} was closed.") from error
+
+    def _settle(self, window: Window, before: list[str]) -> Window:
+        """Wait for the click to take effect. Follows a dialog or new window from the same app."""
+        deadline, last = time.monotonic() + 3, None
+        while time.monotonic() < deadline:
+            self._check()
+            time.sleep(0.15)
+            front = screen.front_window()
+            if front and front.pid == window.pid:
+                window = front
+            now = [control.describe() for control in self._read(window)]
+            if now == last and (now != before or time.monotonic() > deadline - 2):
+                break
+            last = now
+        return window
+
+    def _approve(self, title: str, facts: list[tuple[str, str]], why: str = "") -> None:
+        answer = self.ask(Ask(title, [*facts, *([("Why ask", why)] if why else [])], [("yes", "Allow")]))
+        self._check()
+        if answer != "yes":
+            raise Stopped
+
+    def _from_user(self, text: str) -> None:
+        """The language model may only pass on words the user gave it."""
+        if text.casefold() not in " ".join(self.request.split()).casefold():
+            raise CannotDo("I wasn't sure what to type. Put the exact words in quotes.")
+
+    def _told(self, message: str, app: str, read: str) -> None:
+        self.said.append(message if message.endswith(".") else message + ".")
+        self.tell(message, app, read)
+
+    def _check(self) -> None:
+        if self.stop.is_set():
+            raise Stopped
+
+
+def app_name(window: Window) -> str:
+    """Store apps all run inside one Windows process, so those go by their title."""
+    if window.process.casefold() == "applicationframehost.exe":
+        return window.title.split(" - ")[-1]
+    return window.process.removesuffix(".exe").removesuffix(".EXE").capitalize() or window.title
+
+
+def named(step: str, controls: list[Control]) -> int | None:
+    """The control in "click X", when exactly one on screen is called X."""
+    found = re.fullmatch(r"(?:click|press|choose|select|tap)(?: on)? (?:the )?(.+?)(?: (?:button|tab|link|menu|option))?", step.strip().rstrip("."), re.IGNORECASE)
+    wanted = found[1].strip("\"“”'").casefold() if found else ""
+    matches = [index for index, control in enumerate(controls) if control.name.casefold() == wanted]
+    return matches[0] if len(matches) == 1 else None
+
+
+def recipe(step: str) -> tuple[str, ...] | None:
+    """Steps with a known way to do them, so no model has to choose."""
+    text = step.strip().rstrip(".")
+    if expression := arithmetic(text):
+        return "sum", expression
+    if found := re.fullmatch(r"(?:type|write|enter|(?:put|fill in)(?= [\"“'])) (?:the (?:words?|text) )?(.+?)(?: (?:in|into) (?:the )?([\w ]+?) (?:box|field|bar))?", text, re.IGNORECASE):
+        words = found[1]
+        if (quoted := re.fullmatch(r"[\"“'](.+)[\"”'](?: in .+)?", words)) is not None:
+            words = quoted[1]
+        return "type", words, found[2] or ""
+    if found := re.fullmatch(r"search (?:for )?(.+?)(?: (?:in|on) (?:the )?[\w ]+)?", text, re.IGNORECASE):
+        return "search", found[1].strip("\"“”'")
+    if found := re.fullmatch(r"(?:press|hit) ((?:(?:ctrl|control|shift|alt)\s*\+\s*)*[\w ]+)", text, re.IGNORECASE):
+        try:
+            hands.parse_keys(found[1])
+            return "press", found[1]
+        except hands.HandsError:
+            return None  # "press the blue button"
+    if found := re.fullmatch(r"save(?: (?:it|this|(?:the|my) [\w ]+?))?(?: (?:as|to a file called) (.+?))?(?: in (?:my )?documents)?", text, re.IGNORECASE):
+        return "save", (found[1] or "").strip("\"“”'")
+    return None
+
+
+def arithmetic(text: str) -> str | None:
+    """"work out 45 times 12" as "45*12"."""
+    text = re.sub(r"^(?:work out|calculate|compute|what(?:'s| is)|type|enter)\s+", "", text.casefold()).rstrip("?= ")
+    for words, sign in ((r"times|multiplied by|x|×", "*"), (r"divided by|over|÷", "/"), (r"plus|add", "+"), (r"minus|less", "-")):
+        text = re.sub(rf"(?<=[\d)])\s*(?:{words})\s*(?=[\d(])", sign, text)
+    text = text.replace(" ", "").replace(",", "")
+    return text if re.fullmatch(r"\d+(?:\.\d+)?(?:[-+*/]\d+(?:\.\d+)?)+", text) else None

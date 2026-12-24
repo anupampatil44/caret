@@ -1,6 +1,7 @@
-"""Runs a decision model: one llama-server process that only this app can talk to.
+"""Runs a model with llama.cpp: one llama-server process that only this app can talk to.
 
-A decision model never writes text here. It is given options and returns how likely each is.
+It uses a separate graphics card when there is one with enough free memory, and the processor
+otherwise. If the card fails, the model restarts on the processor by itself.
 """
 
 from __future__ import annotations
@@ -20,10 +21,13 @@ from ctypes import wintypes
 from pathlib import Path
 
 HOME = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Caret"
-SERVER = HOME / "runtime" / "llama" / "llama-server.exe"
+BUILD = "b13678"
+SERVER = HOME / "runtime" / BUILD / "llama-server.exe"
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 SYSTEM = ("Apply the question to the state. Choose exactly one of the listed options. "
           "Respond with only its uppercase letter, with no explanation or reasoning.")
+
+PROCESSOR = "the processor"
 
 # A yes/no question with what each answer means.
 YesNo = tuple[str, str, str]
@@ -33,16 +37,21 @@ class ModelError(Exception):
     """The model is missing or did not work. The message is safe to show."""
 
 
-def find_gpu() -> str | None:
-    """The name llama.cpp uses for a separate graphics card, or None to use the processor."""
+def find_gpu(model_size: int = 0) -> tuple[str, str] | None:
+    """A separate graphics card with room for the model: llama.cpp's id for it, and its name.
+
+    Graphics built into the processor are skipped: on the test PC they took 8.6 s per decision,
+    against 5.8 s on the processor itself.
+    """
+    needed = model_size * 1.1 / 2**20 + 800  # MiB, with room for the conversation
     try:
         listing = subprocess.run([str(SERVER), "--list-devices"], capture_output=True, text=True, timeout=30,
                                  creationflags=subprocess.CREATE_NO_WINDOW).stdout
     except (OSError, subprocess.TimeoutExpired):
         return None
-    for device, name in re.findall(r"^\s*(\w+\d+): (.+)$", listing, re.MULTILINE):
-        if re.search(r"NVIDIA|Radeon (RX|Pro)|Intel\(R\) Arc\(TM\) [AB]\d", name, re.IGNORECASE):
-            return device
+    for device, name, free in re.findall(r"^\s*(\w+\d+): (.+) \(\d+ MiB, (\d+) MiB free\)", listing, re.MULTILINE):
+        if re.search(r"NVIDIA|Radeon (RX|Pro)|Intel\(R\) Arc\(TM\) [AB]\d", name, re.IGNORECASE) and int(free) >= needed:
+            return device, name
     return None
 
 
@@ -60,13 +69,15 @@ class LocalModel:
     """Starts the server on first use. Call `close` when done.
 
     `interface` is "letters" for OneJev-style models, or "systemone" for models whose file
-    carries a decision head that llama-server serves itself.
+    carries a decision head that llama-server serves itself. `device` is "auto", a llama.cpp
+    device id, or None for the processor. After starting, `runs_on` says what was used.
     """
 
     def __init__(self, model: Path, interface: str = "letters", device: str | None = "auto"):
         self.model = model
         self.interface = interface
-        self.device = find_gpu() if device == "auto" else device
+        self.device = device
+        self.runs_on = ""
         self._process: subprocess.Popen | None = None
         self._job = None
         self._key = secrets.token_urlsafe(24)
@@ -110,12 +121,29 @@ class LocalModel:
             raise ModelError("The model runtime isn't installed yet.")
         if not self.model.is_file():
             raise ModelError("That model isn't on this PC.")
+        found = find_gpu(self.model.stat().st_size) if self.device == "auto" else (self.device, self.device) if self.device else None
+        try:
+            self._launch(found, timeout)
+        except ModelError:
+            if not self._leave_gpu():
+                raise
+            self._launch(None, timeout)
+
+    def _leave_gpu(self) -> bool:
+        """After a graphics card failure, stay on the processor. False when that is already the case."""
+        if self.device != "auto" or self.runs_on == PROCESSOR:
+            return False
+        self.device = None
+        return True
+
+    def _launch(self, gpu: tuple[str, str] | None, timeout: float) -> None:
         self.close()
+        self.runs_on = gpu[1] if gpu else PROCESSOR
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
         self._url = f"http://127.0.0.1:{port}"
-        where = ["--device", self.device, "-ngl", "99"] if self.device else ["--device", "none", "-ngl", "0"]
+        where = ["--device", gpu[0], "-ngl", "99"] if gpu else ["--device", "none", "-ngl", "0"]
         # Decision heads need the whole question in one batch.
         batch = ["-b", "4096", "-ub", "4096"] if self.interface == "systemone" else []
         self._process = subprocess.Popen(
@@ -186,6 +214,8 @@ class LocalModel:
             with urllib.request.urlopen(request, timeout=120) as reply:
                 return json.load(reply)
         except (OSError, ValueError) as error:
+            if self._process is not None and self._process.poll() is not None and self._leave_gpu():
+                return self._post(path, body)
             raise ModelError("The model didn't answer.") from error
 
 

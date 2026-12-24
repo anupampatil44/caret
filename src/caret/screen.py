@@ -5,8 +5,11 @@ from __future__ import annotations
 import ctypes
 from ctypes import wintypes
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any
 
+import comtypes.client
+import comtypes.gen
 import uiautomation as auto
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -31,7 +34,8 @@ VALUE_LIMIT = 80
 # Windows UI Automation property numbers.
 NAME, KIND, ENABLED, OFFSCREEN, PASSWORD, RECT = 30005, 30003, 30010, 30022, 30019, 30001
 HAS_VALUE, VALUE, HAS_TOGGLE, TOGGLE, HAS_SELECT, SELECTED = 30043, 30045, 30041, 30086, 30036, 30079
-CACHED = (NAME, KIND, ENABLED, OFFSCREEN, PASSWORD, RECT, HAS_VALUE, VALUE, HAS_TOGGLE, TOGGLE, HAS_SELECT, SELECTED)
+ID, CLASS = 30011, 30012
+CACHED = (ID, CLASS, NAME, KIND, ENABLED, OFFSCREEN, PASSWORD, RECT, HAS_VALUE, VALUE, HAS_TOGGLE, TOGGLE, HAS_SELECT, SELECTED)
 KINDS = {50000: "Button", 50002: "CheckBox", 50003: "ComboBox", 50004: "Edit", 50005: "Hyperlink", 50007: "ListItem", 50011: "MenuItem",
          50013: "RadioButton", 50015: "Slider", 50016: "Spinner", 50019: "TabItem", 50024: "TreeItem", 50029: "DataItem", 50030: "Document",
          50031: "SplitButton"}
@@ -57,6 +61,7 @@ class Control:
     value: str = ""
     state: str = ""
     password: bool = False
+    id: str = ""  # the app's own name for it, the same in every language
     rect: tuple[int, int, int, int] = (0, 0, 0, 0)
     element: Any = field(default=None, repr=False, compare=False)
 
@@ -90,7 +95,7 @@ def front_window() -> Window | None:
 
 def read_controls(window: Window) -> list[Control]:
     """Usable controls in screen order. One request fetches everything, instead of one per control."""
-    client = auto.uiautomation._AutomationClient.instance().IUIAutomation
+    client = _client()
     request = client.CreateCacheRequest()
     for number in CACHED:
         request.AddProperty(number)
@@ -108,11 +113,20 @@ def read_controls(window: Window) -> list[Control]:
     return controls
 
 
+@lru_cache(maxsize=1)
+def _client():
+    auto.uiautomation._AutomationClient.instance()  # prepares the interface used below
+    client = comtypes.client.CreateObject("{e22ad333-b25f-460c-83d0-0581107395c9}", interface=comtypes.gen.UIAutomationClient.IUIAutomation2)
+    client.ConnectionTimeout = client.TransactionTimeout = 4000  # milliseconds, so a stuck window can't freeze Caret
+    return client
+
+
 def _control(element) -> Control | None:
     read = element.GetCachedPropertyValue
     kind = KINDS.get(read(KIND), "")
     name = _short(read(NAME))
-    if not kind or (not name and kind not in {"Edit", "Document"}):
+    # In file lists every row holds hidden "Name" boxes, and typing in one renames that file.
+    if not kind or read(CLASS) == "UIProperty" or (not name and kind not in {"Edit", "Document"}):
         return None
     password = bool(read(PASSWORD))
     value = state = ""
@@ -124,7 +138,7 @@ def _control(element) -> Control | None:
     elif read(HAS_SELECT) and read(SELECTED):
         state = "Selected"
     left, top, width, height = (int(part) for part in read(RECT))
-    return Control(kind, name, value, state, password, (left, top, left + width, top + height), element)
+    return Control(kind, name, value, state, password, str(read(ID) or ""), (left, top, left + width, top + height), element)
 
 
 def _describe(handle) -> Window | None:
