@@ -11,7 +11,7 @@ from pathlib import Path
 from caret.runtime import HOME
 
 SETTINGS, HISTORY = HOME / "settings.json", HOME / "history.jsonl"
-DEFAULTS = {"theme": "system", "gpu": True, "every_step": False, "web_help": "parallel", "ask_search": False, "open_keys": "alt+shift+space", "stop_keys": "alt+shift+backspace", "ready": False, "permissions": {}, "super_user": False,
+DEFAULTS = {"theme": "system", "gpu": True, "every_step": False, "web_help": "parallel", "ask_search": False, "open_keys": "alt+shift+space", "stop_keys": "alt+shift+backspace", "ready": False, "told_tray": False, "permissions": {}, "super_user": False,
             # What Caret remembers: the app for each job, what the user's own names mean, and the offers they said no to.
             "defaults": {}, "names": {}, "declined": []}
 

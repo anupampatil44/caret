@@ -6,6 +6,7 @@ import pytest
 from caret import actions, agent, apps, store
 from caret.agent import Task, arithmetic, recipe
 from caret.hands import HandsError, parse_keys
+from caret.picker import Choice
 from caret.screen import Control, Window
 
 WINDOW = Window(1, "Inbox - Mail", "mail.exe", 10)
@@ -260,7 +261,7 @@ def test_vague_request_gets_a_question_without_the_web(desk, pc, web):
 
 
 def test_only_one_question_is_asked(desk, pc, monkeypatch):
-    monkeypatch.setattr(agent, "choose", lambda *_: agent.Choice("absent"))
+    monkeypatch.setattr(agent, "choose", lambda *_: Choice("absent"))
     result, asked = run("make it nicer", Brain(answers=["open Paint"]), ["make it nicer"])
     assert asked == ["Which one?"] and result.status == "failed" and pc == desk == []
 

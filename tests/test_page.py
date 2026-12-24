@@ -9,6 +9,7 @@ import pytest
 
 from caret import __main__ as terminal
 from caret import actions, app, models, runtime, screen, store
+from caret.agent import Result
 from caret.app import APPROVED_KEY, RUN_KEY, Hotkeys
 
 OPEN = "[data-key=open_keys]"
@@ -277,7 +278,7 @@ def test_stop(task, registry):
 
 def test_the_stop_button(task, monkeypatch):
     monkeypatch.setattr(app.Task, "run", lambda self: self.stop.wait(5) and app.Task.run.result)
-    app.Task.run.result = type("Result", (), {"undo": [], "status": "stopped", "message": "Stopped."})
+    app.Task.run.result = Result("stopped", "Stopped.")
     task.run()
     task.bar.click("[data-key=pill-stop]")
     task.bar.wait("App.state.current.status === 'stopped'")
@@ -285,7 +286,7 @@ def test_the_stop_button(task, monkeypatch):
 
 def test_web_help_and_asking_before_searching(settings, open_page, monkeypatch):
     seen = []
-    monkeypatch.setattr(app.Task, "run", lambda self: seen.append((self.web_help, self.ask_search)) or type("Result", (), {"undo": [], "status": "done", "message": "Done."}))
+    monkeypatch.setattr(app.Task, "run", lambda self: seen.append((self.web_help, self.ask_search)) or Result("done", "Done."))
 
     def used():
         settings.api.run("anything")
@@ -387,9 +388,11 @@ def test_a_failed_export_says_so(activity, tmp_path, monkeypatch):
 def test_graphics_card(open_page, monkeypatch):
     store.save("ready", True)
     page, used = open_page(), []
+    models.FOLDER.mkdir()
+    models.RECOMMENDED.path.write_bytes(b"abc")
 
     class Model:
-        model, runs_on = models.RECOMMENDED.path, ""
+        model, runs_on, running = models.RECOMMENDED.path, "", True
         start = close = lambda self: None
     monkeypatch.setattr(models, "load", lambda source, device, job: used.append(device) or Model())
     page.js("App.go('models')")

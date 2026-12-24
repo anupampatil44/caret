@@ -9,6 +9,7 @@ from test_agent import ONLINE, WINDOW, Brain, desk, pc, web  # noqa: F401  (fixt
 from caret import actions, agent, planner, store
 from caret.agent import Ask, Task, Typed, fits, is_command, opening_with
 from caret.app import Api
+from caret.picker import Choice
 
 
 class Thinker(Brain):
@@ -99,7 +100,7 @@ def test_there_is_one_follow_up_and_never_a_loop(desk, pc):  # noqa: F811
 
 
 def test_typing_is_not_permission(desk, pc, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(agent, "choose", lambda *_: agent.Choice("absent"))
+    monkeypatch.setattr(agent, "choose", lambda *_: Choice("absent"))
     result, asked, _ = talk("put this away", Brain("nothing here"), Typed("Send"), "no", window=WINDOW)
     assert [question.title for question in asked[1:]] == ["Press “Send”?"] and not asked[1].box and result.status == "stopped" and desk == []
     monkeypatch.setattr(actions, "_theme", lambda dark: actions.Plan("Turn on dark mode", lambda: pc.append("dark") or actions.Done("Dark.")))
@@ -108,7 +109,7 @@ def test_typing_is_not_permission(desk, pc, monkeypatch):  # noqa: F811
 
 
 def test_lost_in_an_app_asks_for_the_name_of_the_button(desk, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(agent, "choose", lambda *_: agent.Choice("absent"))
+    monkeypatch.setattr(agent, "choose", lambda *_: Choice("absent"))
     result, (asked,), _ = talk("put this away", Brain("nothing here"), Typed("the Archive button"), window=WINDOW)
     assert asked.answers == [] and "couldn't find that in Mail" in asked.title and result.status == "done" and desk == ["Archive"]
 

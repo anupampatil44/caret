@@ -19,6 +19,7 @@ import urllib.request
 from collections.abc import Sequence
 from ctypes import wintypes
 from pathlib import Path
+from typing import ClassVar
 
 HOME = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Caret"
 BUILD = "b13678"
@@ -85,11 +86,14 @@ class LocalModel:
     device id, or None for the processor. After starting, `runs_on` says what was used.
     """
 
+    thinking: ClassVar[float] = 0.0  # seconds spent on answers by every model since Caret started
+
     def __init__(self, model: Path, interface: str = "letters", device: str | None = "auto"):
         self.model = model
         self.interface = interface
         self.device = device
         self.runs_on = ""
+        self.retired = False  # set when its memory was freed, so a late question can't start it again unseen
         self._process: subprocess.Popen | None = None
         self._job = None
         self._key = secrets.token_urlsafe(24)
@@ -126,9 +130,15 @@ class LocalModel:
         except (KeyError, IndexError, TypeError) as error:
             raise ModelError("The model gave an answer Caret can't use.") from error
 
+    @property
+    def running(self) -> bool:
+        return self._process is not None and self._process.poll() is None
+
     def start(self, timeout: float = 180) -> None:
-        if self._process is not None and self._process.poll() is None:
+        if self.running:
             return
+        if self.retired:
+            raise ModelError("Caret was freeing memory. Try again.")
         if not SERVER.is_file():
             raise ModelError("The model runtime isn't installed yet.")
         if not self.model.is_file():
@@ -155,7 +165,10 @@ class LocalModel:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
         self._url = f"http://127.0.0.1:{port}"
-        where = ["--device", gpu[0], "-ngl", "99"] if gpu else ["--device", "none", "-ngl", "0"]
+        # On the card, the processor's threads only wait. By default 24 of them do that in a busy loop.
+        where = ["--device", gpu[0], "-ngl", "99", "-t", "1", "--poll", "0"] if gpu else ["--device", "none", "-ngl", "0"]
+        # The server saves a copy of every question in ordinary memory, up to 8 GB. No question comes back, so save none.
+        where += ["--cache-ram", "0", "--ctx-checkpoints", "0"]
         # Decision heads need the whole question in one batch.
         batch = ["-b", "4096", "-ub", "4096"] if self.interface == "systemone" else []
         self._process = subprocess.Popen(
@@ -179,13 +192,13 @@ class LocalModel:
         raise ModelError("The model took too long to start.")
 
     def close(self) -> None:
-        if self._process is not None and self._process.poll() is None:
-            self._process.terminate()
+        process, self._process = self._process, None  # first, so a question it was answering doesn't look like a crash
+        if process is not None and process.poll() is None:
+            process.terminate()
             try:
-                self._process.wait(10)
+                process.wait(10)
             except subprocess.TimeoutExpired:
-                self._process.kill()
-        self._process = None
+                process.kill()
         if self._job:
             ctypes.WinDLL("kernel32").CloseHandle(wintypes.HANDLE(self._job))
             self._job = None
@@ -219,6 +232,13 @@ class LocalModel:
         return answer
 
     def _post(self, path: str, body: dict) -> dict:
+        started = time.monotonic()
+        try:
+            return self._send(path, body)
+        finally:
+            LocalModel.thinking += time.monotonic() - started
+
+    def _send(self, path: str, body: dict) -> dict:
         self.start()
         request = urllib.request.Request(self._url + path, json.dumps(body).encode(),
                                          {"Content-Type": "application/json", "Authorization": f"Bearer {self._key}"})
@@ -227,7 +247,7 @@ class LocalModel:
                 return json.load(reply)
         except (OSError, ValueError) as error:
             if self._process is not None and self._process.poll() is not None and self._leave_gpu():
-                return self._post(path, body)
+                return self._send(path, body)
             raise ModelError("The model didn't answer.") from error
 
 

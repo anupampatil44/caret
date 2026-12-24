@@ -170,3 +170,58 @@ def test_preview_says_whether_a_model_suits_the_job(monkeypatch, job, tags, chat
     monkeypatch.setattr(models.urllib.request, "urlopen", lambda *a, **k: Reply(json.dumps(info).encode()))
     found = models.preview("a/b", job)
     assert (not found.problem, bool(found.advice)) == (works, warns) and found.parameters == 7
+
+
+@pytest.fixture
+def engine(monkeypatch):
+    """An engine whose models are pretend, with a clock the test controls."""
+    clock = [1000.0]
+    monkeypatch.setattr(models.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(models, "chosen", lambda job: Source("a/b", "r", f"{job}.gguf", 3, job))
+    monkeypatch.setattr(models, "load", lambda source, device, job: LocalModel(source.path))
+    monkeypatch.setattr(LocalModel, "start", lambda self: None)
+    changes = []
+    return models.Engine(changed=lambda: changes.append(1)), clock, changes
+
+
+def test_models_rest_when_nobody_uses_them(engine):
+    engine, clock, changes = engine
+    model = engine.decide()
+    clock[0] += engine.REST - 1
+    engine.rest()
+    assert engine._running and changes == [1]
+    clock[0] += 2
+    engine.rest()
+    assert not engine._running and changes == [1, 1] and model.retired
+
+
+def test_opening_the_bar_without_a_task_frees_memory_sooner(engine):
+    engine, clock, _ = engine
+    engine.decide()
+    engine.leave(30)
+    clock[0] += 31
+    engine.rest()
+    assert not engine._running
+    engine.leave(30)
+    engine.decide()  # a real task takes the full time again
+    clock[0] += 31
+    engine.rest()
+    assert engine._running
+
+
+def test_a_late_question_cannot_start_a_freed_model():
+    model = LocalModel(models.FOLDER / "m.gguf", device=None)
+    model.retired = True
+    with pytest.raises(ModelError, match="freeing memory"):
+        model.ask({}, "Next?", ["a", "b"])
+
+
+@pytest.mark.parametrize("card", [("Vulkan1", "Card"), None])
+def test_the_server_keeps_no_copies_and_does_not_spin(monkeypatch, card):
+    started = []
+    monkeypatch.setattr(runtime.subprocess, "Popen", lambda args, **_: started.append(args) or type("Process", (), {"poll": lambda self: 1})())
+    monkeypatch.setattr(runtime, "_close_with_us", lambda process: None)
+    with pytest.raises(ModelError):
+        LocalModel(models.FOLDER / "m.gguf")._launch(card, 1)
+    line = " ".join(started[0])
+    assert "--cache-ram 0 --ctx-checkpoints 0" in line and ("-t 1 --poll 0" in line) == bool(card)  # the processor needs its threads

@@ -161,6 +161,7 @@ def open_page(windows, shortcuts, registry, monkeypatch, tmp_path):
         page = Page(api, "main", shortcuts)
         opened.append(page)
         api._main, api._float = page.window, SimpleNamespace(evaluate_js=lambda script: None)
+        api._icon = SimpleNamespace(ShowBalloonTip=lambda *_: None, BalloonTipIcon=0)
         if bar:
             page.bar = Page(api, "float", shortcuts)
             opened.append(page.bar)

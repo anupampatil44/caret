@@ -47,7 +47,7 @@ class Api:
 
     def __init__(self):
         self._settings = store.settings()
-        self._engine = models.Engine(self._settings["gpu"])
+        self._engine = models.Engine(self._settings["gpu"], lambda: self._quitting or self._push(loaded=self._engine.loaded()))
         # Windows' accessibility interface belongs to one thread, so every task runs on this one.
         self._worker = ThreadPoolExecutor(1, "desk", initializer=comtypes.CoInitialize)
         self._stop, self._answered, self._answer = threading.Event(), threading.Event(), "no"
@@ -65,7 +65,7 @@ class Api:
 
     def state(self) -> dict:
         return {"version": __version__, "settings": self._settings, "startup": _starts_with_windows(), "suggestions": SUGGESTIONS, "runs": store.history()[::-1][:200],
-                "current": self._current, "installed": models.installed(), "models": self._models(), "card": self._card(), "keyProblems": self._keys.problems,
+                "current": self._current, "installed": models.installed(), "models": self._models(), "loaded": self._engine.loaded(), "card": self._card(), "keyProblems": self._keys.problems,
                 "keyDefaults": {name: store.DEFAULTS[name] for name in self._keys.actions},
                 "choices": self._choices, "apps": self._apps, "connected": bool(account.token())}
 
@@ -113,6 +113,8 @@ class Api:
             self._engine.warm(self._worker.submit(apps.allowed_names).result())
         except models.ModelError:
             log.info("warming up failed", exc_info=True)  # a task that needs the model will show the reason
+        if self._current is None and not self._shown:  # the bar was closed again while they loaded
+            self._engine.leave()
 
     def hide_bar(self) -> None:
         """Park the window off screen. A page that is really hidden stops drawing and comes back blank."""
@@ -120,6 +122,8 @@ class Api:
         if self._target and user32.GetForegroundWindow() == handle:
             user32.SetForegroundWindow(self._target.handle)
         user32.SetWindowPos(handle, None, -32000, -32000, 0, 0, 0x0015)  # keep size and order, no activate
+        if self._current is None:
+            self._engine.leave()
 
     def dismiss(self) -> None:
         self.hide_bar()
@@ -140,7 +144,7 @@ class Api:
         self._worker.submit(self._work, request)
 
     def _work(self, request: str) -> None:
-        current = self._current
+        current, thought = self._current, runtime.LocalModel.thinking
         try:
             task = Task(request, self._target, self._engine, self._told, self._ask, store.permission, self._remember, self._stop, self._settings["every_step"],
                         self._settings["web_help"], self._settings["ask_search"], self._doing, lambda: store.settings()["super_user"])
@@ -149,7 +153,7 @@ class Api:
             seconds = round(time.time() - current["started"], 1)
             current.update(status=result.status, message=result.message, seconds=seconds, ask=None, undo=bool(result.undo))
             store.add_run({"id": current["id"], "at": datetime.now().astimezone().isoformat(timespec="seconds"), "task": request, "status": result.status, "message": result.message,
-                           "seconds": seconds, "device": self._engine.runs_on(), "steps": current["steps"]})
+                           "seconds": seconds, "waited": round(result.waited, 1), "thinking": round(runtime.LocalModel.thinking - thought, 1), "device": self._engine.runs_on(), "steps": current["steps"]})
         except Exception:
             log.exception("task failed")
             current.update(status="failed", message="Something went wrong inside Caret. The details are in caret.log.", seconds=0, ask=None)
@@ -179,7 +183,8 @@ class Api:
         self._place("pill")
         if question.box:  # so the user can type straight away
             _bring_forward(self._handle())
-        self._answered.wait()
+        while not self._answered.wait(15):  # nobody may be there, so don't hold the memory until they are
+            self._engine.rest()
         if question.box and front and user32.GetForegroundWindow() == self._handle():
             user32.SetForegroundWindow(front)  # give the keyboard back
         self._current.update(status="working", ask=None)
@@ -320,6 +325,9 @@ class Api:
         self._push(runs=[])
 
     # Models ------------------------------------------------------------------
+
+    def free_memory(self) -> None:
+        self._job(lambda: self._worker.submit(self._engine.close).result())
 
     def install(self) -> None:
         def work():
@@ -493,7 +501,7 @@ class Api:
             self.show_main()
         self._worker.submit(self._look_at_apps)  # also makes the first "open…" quick
         while not self._quitting:
-            time.sleep(60)
+            time.sleep(15)
             self._worker.submit(self._engine.rest)
 
     def _tray(self) -> None:
@@ -521,6 +529,9 @@ class Api:
         if not self._quitting:
             self._main.hide()  # keep running in the tray
             threading.Thread(target=self.resume_keys, daemon=True).start()
+            if not self._settings["told_tray"]:
+                self._icon.ShowBalloonTip(10000, "Caret is still running", "It's in the tray, next to the clock, so your shortcut keeps working. To close it completely, right-click its icon and choose Quit.", self._icon.BalloonTipIcon)
+                threading.Thread(target=self.save_setting, args=("told_tray", True), daemon=True).start()  # updates the page, which this thread has to draw
         return self._quitting
 
 
