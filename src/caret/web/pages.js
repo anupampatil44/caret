@@ -20,7 +20,10 @@ function mainWindow(app) {
         onclick: () => app.go(key),
       }, icon(iconName), h("span", null, label))),
       h("div", { class: "sidebar-foot" }, localBadge(app), h("span", null, onlineNote(app)))),
-    h("main", { class: "content", tabindex: "-1" }, pages[page](app, runId)));
+    h("main", { class: "content", tabindex: "-1" },
+      app.state.settings.super_user && notice("error", "alert", "Super user mode is on", "Caret acts without asking you first. Some things can't be undone.",
+        button("Turn off", { onClick: () => app.api.set_super_user(false), focusKey: "super-off" })),
+      pages[page](app, runId)));
 }
 
 function pageHead(title, detail, action) {
@@ -123,11 +126,52 @@ function permissionsPage(app) {
   const { state } = app;
   const saved = Object.entries(state.settings.permissions).sort();
   return [
-    pageHead("Permissions", "Caret asks the first time it needs to work inside an app. Terminals and password managers are always off limits."),
+    pageHead("Permissions", state.settings.super_user ? "Super user mode is on, so Caret uses any app you haven't set to Never. Terminals and password managers are always off limits."
+      : "Caret asks the first time it needs to work inside an app. Terminals and password managers are always off limits."),
     h("div", { class: "panel" }, saved.length
       ? saved.map(([name, value]) => row(name, null, segmented(`perm-${name}`, `Permission for ${name}`, [["allow", "Allow"], ["ask", "Ask"], ["never", "Never"]], value, (answer) => app.api.set_permission(name, answer))))
-      : emptyState("shield", "No apps yet", "When you choose “Always allow” for an app, it appears here.")),
+      : emptyState("shield", "No apps yet", "Add one below, or choose “Always allow” when Caret asks.")),
+    addApp(app),
+    superGroup(app),
   ];
+}
+
+// Search the installed apps and decide before Caret has ever used one.
+function addApp(app) {
+  const { state } = app;
+  const results = h("div", { class: "found-apps", role: "group", "aria-label": "Matching apps" });
+  const count = h("p", { class: "group-note", role: "status" });
+  function draw() {
+    const query = state.search.trim().toLowerCase();
+    const matches = query ? state.apps.filter((name) => !(name in state.settings.permissions) && name.toLowerCase().includes(query)) : [];
+    results.replaceChildren(...matches.slice(0, 6).map((name) => row(name, null,
+      segmented(`perm-${name}`, `Permission for ${name}`, [["allow", "Allow"], ["ask", "Ask"], ["never", "Never"]], "", (answer) => app.api.set_permission(name, answer)))));
+    count.textContent = !query ? "Never stops Caret from opening, closing or working in an app, even in super user mode."
+      : !matches.length ? "No other app with that name." : matches.length > 6 ? `Showing 6 of ${matches.length}. Keep typing to narrow it down.` : "Choose what Caret may do.";
+  }
+  draw();
+  return group("Add an app", h("div", { class: "row" }, searchBox("Search your installed apps", state.search, (value) => { state.search = value; draw(); })), results, count);
+}
+
+function superGroup(app) {
+  const { settings, current, confirmSuper } = app.state;
+  const busy = !settings.super_user && !!current && ["working", "asking"].includes(current.status);
+  const change = (on) => {
+    if (!on) return app.api.set_super_user(false);
+    app.set({ confirmSuper: true });  // draws the switch as off again until the user confirms
+    document.querySelector("[data-key=super-cancel]").focus();
+  };
+  const control = toggle("Super user mode", settings.super_user, change, "super");
+  control.firstChild.disabled = busy;
+  return h("div", { class: "super" }, group("At your own risk",
+    row("Super user mode", busy ? "You can turn this on when the current task has finished." : "Caret goes ahead without asking for permission. It stays on until you turn it off.", control),
+    confirmSuper && !settings.super_user && !busy && h("div", { class: "super-confirm", role: "alertdialog", "aria-labelledby": "super-title", "aria-describedby": "super-text" },
+      h("h3", { id: "super-title" }, "Turn on super user mode?"),
+      h("div", { id: "super-text" }, h("p", null, "Caret will do these without asking you:"),
+        h("ul", null, ["Use any app you haven't set to Never.", "Delete, send, buy, submit, install and sign in.", "Change files and settings based on its best guess at what you meant.", "Look up names online, unless web help is off."].map((text) => h("li", null, text))),
+        h("p", null, "Caret can misunderstand you or press the wrong button. A sent message, a payment or something deleted inside an app may be impossible to undo. You use this at your own risk.")),
+      h("div", { class: "super-actions" }, button("Cancel", { onClick: () => app.set({ confirmSuper: false }), focusKey: "super-cancel" }),
+        button("Turn on", { kind: "super", onClick: () => { app.set({ confirmSuper: false }); app.api.set_super_user(true); }, focusKey: "super-on" })))));
 }
 
 function modelsPage(app) {
@@ -218,11 +262,11 @@ function settingsPage(app) {
       row("Theme", null, themes),
       row("Start with Windows", "Caret waits quietly in the tray.", toggle("Start with Windows", startup, (value) => app.api.set_startup(value), "startup"))),
     group("Approvals",
-      row("Ask before every step", "Sending, buying, deleting, installing and signing in always need your approval.", toggle("Ask before every step", settings.every_step, (value) => app.setting("every_step", value), "every"))),
+      row("Ask before every step", settings.super_user ? "Has no effect while super user mode is on." : "Sending, buying, deleting, installing and signing in always need your approval.", toggle("Ask before every step", settings.every_step, (value) => app.setting("every_step", value), "every"))),
     memoryGroup(app),
     group("Privacy",
       row("Web help", webHelpNote(app), pick("Web help", [["parallel", "Parallel"], ["google", "Google"], ["off", "Off"]], settings.web_help, (value) => app.setting("web_help", value), "web-help")),
-      settings.web_help !== "off" && row("Ask before searching", "Shows you the words first, every time.", toggle("Ask before searching", settings.ask_search, (value) => app.setting("ask_search", value), "ask-search")),
+      settings.web_help !== "off" && row("Ask before searching", settings.super_user ? "Has no effect while super user mode is on." : "Shows you the words first, every time.", toggle("Ask before searching", settings.ask_search, (value) => app.setting("ask_search", value), "ask-search")),
       row("Delete history", "Removes every saved task from this PC.", button("Delete", { kind: "danger", onClick: () => app.api.delete_history(), disabled: !app.state.runs.length }))),
     h("p", { class: "version" }, `Caret ${app.state.version}`),
   ];

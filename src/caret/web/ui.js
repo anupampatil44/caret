@@ -77,6 +77,10 @@ function localBadge(app) {
   return h("span", { class: "badge", title: `The AI models run on this PC. ${onlineNote(app)}.` }, icon("chip", 14), "Local AI");
 }
 
+function superBadge(app) {
+  return app.state.settings.super_user && h("span", { class: "badge badge-super", title: "Caret acts without asking you first." }, icon("alert", 14), "Super user");
+}
+
 const STATUS = {
   done: ["check", "Done"],
   failed: ["alert", "Failed"],

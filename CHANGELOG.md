@@ -17,7 +17,8 @@ The first release.
 ### Staying in control
 
 - Asks before it deletes, sends, buys, installs or signs in.
-- Asks before using an app for the first time.
+- Asks before using an app for the first time. You can also allow or block any installed app in advance.
+- Has an optional super user mode that skips those questions, at your own risk. It's off by default.
 - Never replaces files, deletes only to the Recycle Bin, and can undo renames, moves and copies.
 - Never controls terminals, system tools or common password managers, and never types passwords.
 - Keeps a history on your PC that you can search, export and delete.

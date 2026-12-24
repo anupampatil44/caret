@@ -143,7 +143,7 @@ class Api:
         current = self._current
         try:
             task = Task(request, self._target, self._engine, self._told, self._ask, store.permission, self._remember, self._stop, self._settings["every_step"],
-                        self._settings["web_help"], self._settings["ask_search"], self._doing)
+                        self._settings["web_help"], self._settings["ask_search"], self._doing, lambda: store.settings()["super_user"])
             result = task.run()
             self._undo = result.undo
             seconds = round(time.time() - current["started"], 1)
@@ -213,7 +213,16 @@ class Api:
 
     # Settings ----------------------------------------------------------------
 
+    def set_super_user(self, on: bool) -> None:
+        """For the switch in Caret's own window. Tasks only read this setting, and it can't be turned on while one is running."""
+        if on is not True or not (self._current and self._current["status"] in {"working", "asking"}):
+            store.save("super_user", on is True)
+            self._settings = store.settings()
+        self._push(settings=self._settings)
+
     def save_setting(self, key: str, value) -> None:
+        if key == "super_user":
+            raise ValueError(key)  # only set_super_user may change it
         store.save(key, value)
         self._settings = store.settings()
         if key == "gpu":

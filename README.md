@@ -28,7 +28,7 @@ The AI runs on your own PC. No account, no key, no subscription.
 ## Why Caret
 
 - **It runs on your PC.** Two small AI models do the thinking, so your screen and files aren't sent to an AI service.
-- **It asks before anything risky.** Deleting, sending, buying, installing and signing in wait for your yes.
+- **It asks before anything risky.** Deleting, sending, buying, installing and signing in wait for your yes, unless you turn on super user mode.
 - **It asks instead of guessing.** When a request isn't clear, you get one short question with answers to pick from.
 - **It takes no pictures of your screen.** It reads the names of buttons and fields, as a screen reader does.
 - **It does simple things directly.** Renaming a file or opening a website needs no AI and no clicking around.
@@ -153,8 +153,9 @@ flowchart TD
 
 ## You stay in control
 
-- **Nothing risky without a yes.** You can also make Caret ask before every step.
-- **Each app needs your permission** the first time. You can block any app for good.
+- **Nothing risky without a yes,** unless you choose super user mode. You can also make Caret ask before every step.
+- **Super user mode is up to you.** It's off by default. When it's on, Caret stops asking for permission, at your own risk. [What it skips](docs/privacy-and-safety.md#super-user-mode).
+- **Each app needs your permission** the first time. You can also decide in advance, and block any app completely.
 - **Your files are protected.** Caret works only in your personal folders, never replaces a file, and can undo a rename, move or copy.
 - **Some apps are off limits:** common password managers, terminals and system tools. Caret never types passwords.
 - **Text from the web isn't trusted.** It can help word a question, but it can't become a step, save a preference or skip an approval.

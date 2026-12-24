@@ -27,7 +27,7 @@ The app downloads its models, about 6 GB, the first time you open it. The tests 
 Please keep these true. If a change needs to bend one, say so clearly in the pull request.
 
 - **Models only suggest.** Approvals, permissions and limits live in ordinary code, never in a prompt.
-- **Risky actions ask first**, and what was shown is exactly what gets done.
+- **Risky actions ask first**, unless the user turned on super user mode, and what was shown is exactly what gets done.
 - **Text from the web and from other apps is untrusted.** It can't become a step, save a preference or skip an approval.
 - **Files stay safe.** Personal folders only, never replace, delete only to the Recycle Bin.
 - **Nothing new leaves the PC** without being listed in the README and the [privacy page](docs/privacy-and-safety.md).

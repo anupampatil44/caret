@@ -8,7 +8,7 @@ const App = {
 
   async start() {
     this.api = window.pywebview.api;
-    this.state = { page: "home", search: "", filter: "all", step: 0, expanded: false, reads: null, stopping: false, chosen: false, job: null, jobError: "", checked: null, found: {}, recording: null, keyNote: null, note: "", ...await this.api.state() };
+    this.state = { page: "home", search: "", filter: "all", step: 0, expanded: false, reads: null, stopping: false, chosen: false, job: null, jobError: "", checked: null, found: {}, recording: null, keyNote: null, confirmSuper: false, note: "", ...await this.api.state() };
     this.applyTheme();
     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => this.applyTheme());
     setInterval(() => this.tick(), 1000);
@@ -36,7 +36,7 @@ const App = {
   },
 
   go(page) {
-    Object.assign(this.state, { page, search: "", step: 0, reads: null, note: "", recording: null, keyNote: null });
+    Object.assign(this.state, { page, search: "", step: 0, reads: null, note: "", recording: null, keyNote: null, confirmSuper: false });
     this.render();
     const content = document.querySelector(".content");
     if (content) content.scrollTop = 0;

@@ -13,13 +13,47 @@ What Caret asks about, what it refuses, what leaves your PC, and how to delete e
 | Changes a file or a Windows setting after guessing what a short request meant | "This is Caret's best guess at what you mean" |
 | Uses an app for the first time | *Allow once*, *Always allow* or *No* |
 
-Nothing happens until you choose. There is no time limit, and pressing Stop counts as no.
+Unless you turn on [super user mode](#super-user-mode), nothing happens until you choose. There is no time limit, and pressing Stop counts as no.
 
-For more control, turn on **Settings > Approvals > Ask before every step**. To block an app completely, set it to **Never** under **Permissions**. An app appears there after you choose *Always allow* for it.
+For more control, turn on **Settings > Approvals > Ask before every step**. To decide about an app before Caret uses it, or to block it, see [Permissions for each app](#permissions-for-each-app).
 
 ![An approval before deleting a file](images/approval.png)
 
 **Where this can fail.** Caret judges a button by its name, in English. A risky button with an unusual name, or in another language, may not be caught. Watch Caret when the result matters.
+
+## Permissions for each app
+
+Under **Permissions**, search for any installed app and choose:
+
+- **Allow:** Caret uses it without asking first. Risky actions still ask.
+- **Ask:** Caret asks once in each task.
+- **Never:** Caret doesn't open it, switch to it, close it or work in it, even in super user mode. That includes files, folders and websites that Windows would open in it. Caret tells you the app is set to Never and stops.
+
+**Where Never can't help:**
+
+- **Another app opens it.** If Caret clicks a link in an email, or presses Alt+Tab because you asked, a blocked app can come to the front. Caret still won't work in it.
+- **Windows doesn't say what will open.** This happens when a file type has no default app, or an installed app takes over a website's links. The app may open, but Caret won't work in it.
+- **The app has no window of its own name.** Control Panel, for example, opens inside File Explorer. Block File Explorer to stop work there.
+- **The app's name changes,** such as when Blender 5.3 becomes 5.4. Set it again after an update like that.
+
+## Super user mode
+
+**Permissions > Super user mode** makes Caret go ahead without asking for permission. It's off until you turn it on and confirm, it stays on after a restart, and you use it at your own risk.
+
+**What it skips:** everything in the table above, **Ask before every step** and **Ask before searching**. Those choices are kept, and apply again when you turn it off.
+
+**What can go wrong:** Caret can misunderstand you or press the wrong button. A sent message, a payment or something deleted inside an app may be impossible to undo. Text in an email or on a page could also mislead the model that chooses buttons, and there would be no question to catch it.
+
+**What still holds:**
+
+- Apps you set to **Never** stay blocked, and so does everything under [What Caret won't do](#what-caret-wont-do).
+- Stop works, and web help that is off stays off.
+- Caret still asks what you meant when it can't tell, whether to search in your browser when it's stuck, and whether to remember a preference.
+- **Activity** adds "Done without asking" to each step that would have asked.
+
+**Turning it off** works at once, even during a task. A red **Super user** label shows in the bar and on the task card while it's on, and the main window shows a notice.
+
+Only the switch in Caret's window turns it on. A request, a preference, a web result or a model can't, and it can't be turned on while a task is running. Like all settings it's kept in an ordinary file, so another program running under your Windows account could change it.
 
 ## What Caret won't do
 
@@ -76,9 +110,9 @@ The card shows each search while it runs:
 - anything in quotes, or that you asked Caret to type or send;
 - anything you call "my", such as "my journal".
 
-These rules look at how the words are written. **A private name that looks like an app name can still be sent.** Turn on **Ask before searching** to see the words first, or turn web help off.
+These rules look at how the words are written. **A private name that looks like an app name can still be sent.** Turn on **Ask before searching** to see the words first (super user mode skips this), or turn web help off.
 
-**What comes back is treated as untrusted.** It can help word a question, and nothing more. It can't become a step by itself, save a preference or skip an approval. An answer based on it can only open or search for something, and only after you pick it. The text appears in **Activity** until Caret closes, so you can see what was used.
+**What comes back is treated as untrusted.** It can help word a question, and nothing more. It can't become a step by itself, save a preference, skip an approval or turn on super user mode. An answer based on it can only open or search for something, and only after you pick it. The text appears in **Activity** until Caret closes, so you can see what was used.
 
 ### The models
 

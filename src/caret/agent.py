@@ -79,20 +79,21 @@ class Task:
     models: Models
     tell: Callable[[str, str, str], None]  # (what happened, app, what was read)
     ask: Callable[[Ask], str]
-    permission: Callable[[str], str]  # app -> "allow", "ask" or "never"
+    permission: Callable[..., str]  # the names an app goes by -> "allow", "ask" or "never"
     remember: Callable[[str, str], None]
     stop: threading.Event
     every_step: bool = False
     web_help: str = "off"  # or the service that looks up unknown names
     ask_search: bool = False
     doing: Callable[[str], None] = lambda text: None  # what is happening right now
+    super_user: Callable[[], bool] = lambda: False  # read each time, so turning it off works during a task
 
     def __post_init__(self):
         self.undo: list[Callable[[], None]] = []
         self.allowed: set[str] = set()
         self.said: list[str] = []
         self.opening: tuple[str, set[int]] | None = None
-        self.in_app = self.typed = self.guess = self.asked = self.from_web = False
+        self.in_app = self.typed = self.guess = self.asked = self.from_web = self.unasked = False
         self.original = " ".join(self.request.split())
         self.lesson: tuple[str, str] | None = None  # something worth remembering, and the app it means
 
@@ -130,7 +131,7 @@ class Task:
         """One question about what the user meant, and the answer they picked. It then runs like any other step."""
         if self.asked:
             raise CannotDo(str(error)) from error
-        self.asked, found = True, []
+        self.asked, self.unasked, found = True, False, []
         online = self.web_help in lookup.SERVICES
         if error.words and not error.name:  # lost inside an app, where only the user can search for help
             if online:
@@ -167,7 +168,7 @@ class Task:
     def _look_up(self, error: Confused, words: str) -> list[str]:
         """Searches the web by itself. `words` is all that is sent, and Activity shows it."""
         service = lookup.SERVICES[self.web_help]
-        if self.ask_search or self.every_step:
+        if (self.ask_search or self.every_step) and not self._skip():
             choice = self.ask(Ask(str(error), [("Words to send", words), ("Send to", service)], [("look", f"Look it up with {service}"), ("browser", "Search in my browser")]))
             self._check()
             if choice == "browser":
@@ -361,7 +362,7 @@ class Task:
     def _wait_for(self, name: str, before: set[int]) -> Window:
         """The window an app just opened, or already had. Windows may leave it behind others, so bring it forward."""
         words = [word for word in re.findall(r"\w{3,}", name.casefold()) if word not in {"microsoft", "google", "www", "com", "org"}]
-        deadline = time.monotonic() + 12
+        deadline, never = time.monotonic() + 12, ""
         while time.monotonic() < deadline:
             self._check()
             time.sleep(0.3)
@@ -369,21 +370,29 @@ class Task:
             named = [window for window in windows if any(word in (window.title + window.process).casefold() for word in words)]
             # Best first: new and named, then named (already open), then simply new, such as a browser showing a page.
             for window in [*(w for w in named if w.handle not in before), *named, *(w for w in windows if w.handle not in before)]:
-                if self._read(window):
+                if blocked := self._never(window):  # not even read or brought forward
+                    never = blocked
+                elif self._read(window):
                     hands.focus(window)
                     return window
             front = screen.front_window()
             if "." in name and front and re.search(r"chrome|edge|firefox|brave|opera", front.process, re.IGNORECASE) and time.monotonic() > deadline - 9:
                 return front  # a new tab in a browser that was already open
-        raise CannotDo(f"{name} didn't open a window Caret can use.")
+        raise CannotDo(apps.NEVER.format(never) if never else f"{name} didn't open a window Caret can use.")
+
+    def _never(self, window: Window) -> str:
+        """The name of this window's app, if the user set it to Never."""
+        return next((name for name in app_names(window) if self.permission(name) == "never"), "")
 
     def _permit(self, window: Window) -> None:
-        app = app_name(window)
-        if OFF_LIMITS.search(window.process) or apps.BLOCKED.search(app):
+        app, *others = app_names(window)
+        if window.pid == os.getpid() or OFF_LIMITS.search(window.process) or any(apps.BLOCKED.search(name) for name in (app, *others)):  # its own switches are for the user
             raise CannotDo(f"Caret never controls {app}, to keep your PC safe.")
-        answer = "allow" if app in self.allowed else self.permission(app)
-        if answer == "never":
-            raise CannotDo(f"You've set {app} to Never. Change it in Permissions if you want Caret to use it.")
+        if never := self._never(window):
+            raise CannotDo(apps.NEVER.format(never))
+        answer = "allow" if app in self.allowed else self.permission(app, *others)
+        if answer == "ask" and self._skip():
+            return  # not added to `allowed`, so it asks once super user mode is off
         if answer == "ask":
             choice = self.ask(Ask(f"Let Caret use {app}?", [("Task", self.request)], [("once", "Allow once"), ("always", "Always allow")]))
             self._check()
@@ -414,6 +423,7 @@ class Task:
                 raise CannotDo("I found a text field, but not what to type. Put the words in quotes.")
             if RISKY.search(control.name) or self.every_step:
                 self._approve(f"Press “{control.name}”?", [("App", app_name(window)), ("Task", step)], "Caret always asks before this kind of button.")
+            self._permit(window)  # super user mode may have been turned off since the last click
             hands.click(window, control)
             done.append(f"Used {control.describe()}")
             self._told(f"Used “{control.name}”", app_name(window), "\n".join(lines))
@@ -522,7 +532,7 @@ class Task:
         for _ in range(25):
             time.sleep(0.1)
             front = screen.front_window()
-            if front and front.handle != window.handle and re.search(r"\bsave\b", front.title, re.IGNORECASE):
+            if front and front.handle != window.handle and re.search(r"\bsave\b", front.title, re.IGNORECASE) and not self._never(front):
                 return front
         return None
 
@@ -567,7 +577,16 @@ class Task:
             last = now
         return window
 
+    def _skip(self) -> bool:
+        """True when super user mode skips a question that would be asked now. Activity then says so."""
+        self._check()
+        skip = self.super_user()
+        self.unasked = self.unasked or skip
+        return skip
+
     def _approve(self, title: str, facts: list[tuple[str, str]], why: str = "") -> None:
+        if self._skip():
+            return
         answer = self.ask(Ask(title, [*facts, *([("Why ask", why)] if why else [])], [("yes", "Allow")]))
         self._check()
         if answer != "yes":
@@ -579,8 +598,10 @@ class Task:
             raise CannotDo("I wasn't sure what to type. Put the exact words in quotes.")
 
     def _told(self, message: str, app: str, read: str) -> None:
-        self.said.append(message if message.endswith(".") else message + ".")
-        self.tell(message, app, read)
+        said = message if message.endswith(".") else message + "."
+        self.said.append(said)
+        self.tell(f"{said} Done without asking." if self.unasked else message, app, read)
+        self.unasked = False
 
     def _check(self) -> None:
         if self.stop.is_set():
@@ -623,10 +644,15 @@ def good_answers(request: str, answers: list[str], found: list[str]) -> list[str
 
 
 def app_name(window: Window) -> str:
-    """Store apps all run inside one Windows process, so those go by their title."""
+    return app_names(window)[0]
+
+
+def app_names(window: Window) -> list[str]:
+    """Its Start menu name first, then its program's name. Many Store apps share one Windows program, so those go by their title."""
+    ids, path = screen.app_ids(window)
     if window.process.casefold() == "applicationframehost.exe":
-        return window.title.split(" - ")[-1]
-    return window.process.removesuffix(".exe").removesuffix(".EXE").capitalize() or window.title
+        return apps.names(ids, "", window.title.split(" - ")[-1])
+    return apps.names(ids, path, window.process.removesuffix(".exe").removesuffix(".EXE").capitalize() or window.title)
 
 
 def named(step: str, controls: list[Control]) -> int | None:
