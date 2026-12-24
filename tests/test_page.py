@@ -244,6 +244,19 @@ def test_a_task_from_the_bar_then_undo_and_details(task, registry):
     assert "turn on dark mode" in task.text() and "For Windows and your apps" in task.text(".sent")
 
 
+def test_examples_make_way_for_real_requests(task):
+    task.api.show_bar()
+    task.bar.js("App.focusBar()")
+    assert "Examples" in task.bar.text() and app.SUGGESTIONS[0] in task.bar.text()
+    task.run()
+    task.bar.wait("App.state.runs.length === 1")
+    task.bar.click("[aria-label=Close]")
+    until(lambda: task.api._current is None)
+    task.api.show_bar()
+    task.bar.wait("document.querySelector('.bar-heading')")
+    assert "turn on dark mode" in task.bar.text() and "Examples" not in task.bar.text()
+
+
 def test_ask_before_every_step(task, registry):
     task.js("App.go('settings')")
     task.click("[data-key=every]")
