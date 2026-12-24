@@ -1,4 +1,4 @@
-**Type what you want done on your Windows PC, and two small local AI models get it done.** A language model works out the steps, and a decision model picks what to click. It all runs on your own machine, with no account, API key or subscription.
+**A computer-use harness that runs on your own PC, not on someone's API.** Type what you want done. A small language model works out the steps, a decision model picks what to click, and plain Python keeps them both in line. No account, API key or subscription.
 
 I vibe-coded this for fun, as a proof of concept, after seeing OpenAI's Skydive and not wanting to pay for it. I don't know how actively I'll work on it, so feel free to fork it and run with the idea.
 

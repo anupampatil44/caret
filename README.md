@@ -4,9 +4,9 @@
 
 # Caret
 
-**Type what you want done on your Windows PC, and two small local AI models get it done.**<br>
-A language model works out the steps. A decision model picks what to click. Plain Python keeps them both in line.<br>
-It all runs on your own machine, with no account, API key or subscription.
+**A computer-use harness that runs on your own PC, not on someone's API.**<br>
+Type what you want done. A small language model works out the steps, a decision model picks what to click, and plain Python keeps them both in line.<br>
+No account, API key or subscription.
 
 [![Build](https://github.com/anupampatil44/computer_use_model_playground/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/anupampatil44/computer_use_model_playground/actions/workflows/build.yml)
 [![Latest release](https://img.shields.io/github/v/release/anupampatil44/computer_use_model_playground?color=0b6b63)](https://github.com/anupampatil44/computer_use_model_playground/releases/latest)
@@ -16,13 +16,29 @@ It all runs on your own machine, with no account, API key or subscription.
 
 <a href="https://github.com/anupampatil44/computer_use_model_playground/releases/latest"><img src="https://img.shields.io/badge/Download_for_Windows-0b6b63?style=for-the-badge" height="40" alt="Download for Windows"></a>
 
-[Why?](#why-does-this-exist) · [Quick start](#quick-start) · [What to say](#things-to-say) · [How it works](#how-it-works) · [Privacy](#what-leaves-your-pc) · [Results](#how-well-it-works) · [FAQ](docs/faq.md)
+[Local or API?](#local-instead-of-an-api) · [Why?](#why-does-this-exist) · [Quick start](#quick-start) · [What to say](#things-to-say) · [How it works](#how-it-works) · [Privacy](#what-leaves-your-pc) · [Results](#how-well-it-works) · [FAQ](docs/faq.md)
 
 <img src="docs/images/snowman.gif" width="830" alt="Someone types “open paint, pick a colour like a carrot and draw a snowman in a car” into Caret's bar. Paint opens, orange is selected, and the pointer draws a snowman sitting in a car, line by line. A small card then says “Used Orange. Drew a snowman in a car. I made this one up, so it may look rough.”">
 
-<sub>The language model split this into three steps and worked out the drawing. The decision model went through about 80 buttons and decided a carrot is orange.<br>A real 39-second run, sped up, with the models already loaded and Paint already allowed. The pointer was added afterwards. Most of its made-up drawings are worse than this.</sub>
+<sub>The language model split this into three steps and combined two example drawings, a snowman and a car, into a new one. The decision model went through about 80 buttons and decided a carrot is orange.<br>A real 39-second run, sped up, with the models already loaded and Paint already allowed. The pointer was added afterwards. Most of its made-up drawings are worse than this.</sub>
 
 </div>
+
+## Local instead of an API
+
+Most AI that uses a computer sends a screenshot to a big model in the cloud, gets back a click, and repeats. That works well, but every step is another API call, and your screen goes along for the ride.
+
+Caret splits the job between two small models on your own PC. Neither is very clever alone, so each gets one narrow job and ordinary code checks the answers.
+
+| | The usual API way | Caret |
+| --- | --- | --- |
+| **What the AI sees** | Screenshots, sent to the cloud | The names of buttons and fields, read on your PC |
+| **How it picks a click** | One big model works out where to click | A decision model picks from a list of what's really there, so it can't invent a button |
+| **What it costs** | A subscription, or a bill per use | Electricity |
+| **Without internet** | Stops | Keeps working, apart from websites and looking up unknown names |
+| **How clever it is** | Much cleverer. Long, messy tasks are its thing | Good at short, clear tasks. Easily confused by the rest |
+
+If you want the cleverest one, use an API. If you want one that's free to run and keeps your screen to itself, that's what I was trying to build. [How the two models work together](#how-it-works).
 
 ## Why does this exist?
 
@@ -31,6 +47,12 @@ I was bored.
 I saw OpenAI's [Skydive](https://openai.com/index/meet-skydive/) and thought it was very cool. Then I saw [Freefall](https://github.com/walidboulanouar/freefall), an open-source version of the idea that works with any model. Also cool. I just didn't want a subscription or an API bill for asking my PC to open Notepad, so I wanted to see how far small local models could get.
 
 It's Windows only because that's what I use (I like gaming, but I work full time and I'm usually too tired to play, so at least the graphics card gets some use).
+
+### Why "Caret"?
+
+A caret is the blinking line that shows where your typing will go, and typing is how you use this. It's also the `^` symbol, which is the logo. And in Latin it means "it lacks", which is fair for models this small.
+
+(Not carrot. Although it does know what colour those are.)
 
 ### Is this maintained?
 
@@ -54,7 +76,7 @@ You need 64-bit Windows 10 (version 1809 or newer) or Windows 11, and about 7 GB
 
 1. **[Download the installer](https://github.com/anupampatil44/computer_use_model_playground/releases/latest)** and run it. It needs no administrator rights.
 2. If you see **Windows protected your PC**, choose **More info**, then **Run anyway**. This appears because the installer isn't signed. You can [check your download](docs/faq.md#windows-says-windows-protected-your-pc) first.
-3. **Let Caret download its AI models.** This happens once and is about 6 GB, so maybe get a coffee.
+3. **Let Caret download its AI models.** This happens once and is about 6 GB, so maybe get a coffee. If Hugging Face is having a slow day, get lunch.
 4. Press **`Alt+Shift+Space`** in any app and say what you want.
 
 **`Alt+Shift+Backspace`** stops it, from any app. You can change both shortcuts in **Settings**.
