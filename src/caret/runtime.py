@@ -92,6 +92,17 @@ class LocalModel:
             return self.ask(state, question[0], question[1:])[0]
         return float(self._decide(state, {"type": "noul", "instructions": question[0], "criteria": {"true": question[1], "false": question[2]}})["noul"])
 
+    def write(self, messages: list[dict], shape: dict, most: int = 500) -> str:
+        """JSON text in the given shape, from a model that can write."""
+        safe = [{**message, "content": _plain(message["content"])} for message in messages]
+        reply = self._post("/v1/chat/completions", {
+            "messages": safe, "max_tokens": most, "temperature": 0.0, "chat_template_kwargs": {"enable_thinking": False},
+            "response_format": {"type": "json_schema", "json_schema": {"name": "reply", "strict": True, "schema": shape}}})
+        try:
+            return str(reply["choices"][0]["message"]["content"])
+        except (KeyError, IndexError, TypeError) as error:
+            raise ModelError("The model gave an answer Caret can't use.") from error
+
     def start(self, timeout: float = 180) -> None:
         if self._process is not None and self._process.poll() is None:
             return
