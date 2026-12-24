@@ -9,9 +9,10 @@ What Caret asks about, what it refuses, what leaves your PC, and how to delete e
 | Deletes a file or folder | What it is and where it is. It goes to the Recycle Bin |
 | Changes a file's type, such as `.txt` to `.csv` | A warning that it may stop opening |
 | Presses a button whose name suggests a risk | The button and the app. This covers words such as send, post, share, buy, pay, book, delete, install, sign in, allow, confirm, replace and restart |
+| Presses an icon that has no name and that you call the trash, a bin, a cart or a cross | What you called it, and the app |
 | Presses Enter after typing in any app but Notepad | A note that this may send what was typed |
 | Changes a file or a Windows setting after guessing what a short request meant | "This is Caret's best guess at what you mean" |
-| Uses an app for the first time | *Allow once*, *Always allow* or *No* |
+| Uses an app for the first time, also just to answer a question about it | *Allow once*, *Always allow* or *No* |
 
 Unless you turn on [super user mode](#super-user-mode), nothing happens until you choose. There is no time limit, and pressing Stop counts as no. If you're busy in another app when a question appears, it doesn't take the keyboard. Click its box or press your Caret shortcut to type an answer.
 
@@ -153,7 +154,9 @@ Everything except a [Hugging Face token](#your-hugging-face-token) is in `%LOCAL
 
 These are ordinary files and aren't encrypted, so anyone who can use your Windows account can read them. **History keeps your full request**, including any text you asked Caret to type.
 
-What Caret read from your screen is different: it's kept in memory for the last 50 tasks and is gone when Caret closes.
+What Caret read from your screen is different: the text is kept in memory for the last 50 tasks and is gone when Caret closes. Answers to your questions can repeat private text, so they're shown on the card and never saved. History only says that Caret answered.
+
+**Screenshots** are never saved, not even in memory after the model has looked. Caret takes one only of the window you're working in, only during a task, and only in an app you've allowed. Windows on top of it don't show up in the picture. A password shown as dots stays dots, but one you've made visible would be in the picture, like anything else on screen.
 
 Each history entry carries a fingerprint of the one before, so an edited entry, or one removed from the middle, shows when you export. This catches accidents and simple edits. It can't stop someone from rebuilding the whole file.
 

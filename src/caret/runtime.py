@@ -48,6 +48,11 @@ def find_gpu(model_size: int = 0) -> tuple[str, str] | None:
     return next(((device, name) for device, name, _, free in _cards() if free >= _needed(model_size)), None)
 
 
+def _room_to_look(device: str, model_size: int) -> bool:
+    """Whether the part that looks at pictures fits on the card too, about 1.1 GB, without pushing out the decision model."""
+    return any(total >= 7500 and free >= _needed(model_size) + 1200 for name, _, total, free in _cards() if name == device)
+
+
 def fits(model_size: int) -> str:
     """The graphics card that could hold this model when nothing else is using it, or nothing."""
     return next((name for _, name, total, _ in _cards() if total * 0.9 >= _needed(model_size)), "")
@@ -178,8 +183,10 @@ class LocalModel:
         # Now and then Gemma thought until it ran out of room and never answered, although each question asks it not to.
         extra = ["--reasoning-budget", "0"] if self.interface == "letters" else []
         if self.eyes and self.eyes.is_file():
-            # On the processor, so it takes no room on the card. With one thread, looking took 12 s instead of 1.
-            extra += ["--mmproj", str(self.eyes), "--no-mmproj-offload", "-t", str(max(1, min(8, (os.cpu_count() or 2) // 2)))]
+            extra += ["--mmproj", str(self.eyes)]
+            if not (gpu and _room_to_look(gpu[0], self.model.stat().st_size)):
+                # Looking takes 3 s on the processor and under 1 s on the card. With one thread it took 12 s.
+                extra += ["--no-mmproj-offload", "-t", str(max(1, min(8, (os.cpu_count() or 2) // 2)))]
         self._process = subprocess.Popen(
             [str(SERVER), "-m", str(self.model), "--host", "127.0.0.1", "--port", str(port), "-c", "8192", "-np", "1", *where, *batch, *extra],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW,

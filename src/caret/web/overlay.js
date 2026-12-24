@@ -72,6 +72,7 @@ function runningPill(app) {
     failed: { mark: h("span", { class: "mark mark-failed" }, icon("alert", 16)), title: "Caret couldn't finish", detail: current.message },
     stopped: { mark: h("span", { class: "mark" }, icon("stop", 16)), title: "Stopped", detail: `Nothing more will happen. Finished ${count}.` },
   };
+  if (current.status === "done" && current.answer) looks.done = { mark: h("span", { class: "mark mark-done" }, icon("help", 16)), title: current.task, detail: "Read and answered on this PC" };
   const look = looks[current.status];
   const expand = current.steps.length > 0 && iconButton(state.expanded ? "chevronDown" : "chevronUp", state.expanded ? "Hide steps" : "Show steps",
     () => app.set({ expanded: !state.expanded }), { "aria-expanded": String(state.expanded), "data-key": "pill-expand" });
@@ -83,6 +84,7 @@ function runningPill(app) {
       h("div", { class: "pill-actions" }, working && clock, expand,
         working ? button("Stop", { kind: "stop", iconName: "stop", onClick: () => app.api.stop(), focusKey: "pill-stop", disabled: state.stopping })
           : iconButton("close", "Close", () => app.api.dismiss()))),
+    !working && current.answer && h("p", { class: "pill-answer", role: "status", tabindex: "0" }, current.message),
     superStrip(app),
     !working && h("div", { class: "pill-choice" },
       current.undo && button("Undo", { onClick: () => app.api.undo() }),

@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Literal, NoReturn, Protocol
 
-from caret import actions, apps, drawing, hands, lookup, memory, planner, screen, sites, store
+from caret import actions, apps, drawing, hands, lookup, memory, planner, screen, sight, sites, store
 from caret.picker import Model, choose, shortlist
 from caret.screen import Control, Window
 
@@ -54,6 +54,7 @@ class Result:
     message: str
     undo: list[Callable[[], None]] = field(default_factory=list)
     waited: float = 0.0  # seconds spent waiting for the user's answers
+    answer: bool = False  # the message answers a question, and may repeat what was on screen
 
 
 class Stopped(Exception):
@@ -106,6 +107,9 @@ class Task:
         self.in_app = self.typed = self.guess = self.settled = self.replaced = self.from_web = self.unasked = False
         self.asked = 0
         self.original = self.own = " ".join(self.request.split())  # `own` grows with the user's answers
+        self.seen = ""  # what looked right in a picture of the window, when its name didn't
+        self.looked = False  # whether it has looked at a picture of the window
+        self.unread = ""  # why a question about this window can't be answered
         self.unknown = self.described = ""  # the name Caret looked up, and that name with the user's description of it
         self.lost: tuple[Window, str, list[Control]] | None = None  # where Caret couldn't tell which control was meant
         self.start_with = ""  # the control the user picked when asked
@@ -131,7 +135,15 @@ class Task:
         try:
             if about := memory.asked(self.original):
                 return self._note(*about)
-            steps = self._understand()
+            if reply := planner.small_talk(self.request):
+                return Result("done", reply, answer=True)
+            stuck = planner.stuck(self.request)
+            asked = stuck or self._is_question()
+            if asked and (reply := self._answer()):
+                return Result("done", reply, answer=True)
+            steps = [] if stuck else self._for_a_question() if asked else self._understand()
+            if not steps:
+                return Result("done", self._no_answer(), answer=True)
             several = len(steps) > 1
             while steps:
                 self._check()
@@ -155,6 +167,66 @@ class Task:
             # Every expected error carries a message written for the user. Anything else is a bug.
             known = isinstance(error, (CannotDo, actions.ActionError, hands.HandsError, planner.ModelError, memory.NoteError))
             return Result("failed", str(error) if known else f"Something went wrong inside Caret ({type(error).__name__}).", self.undo)
+
+    # Questions -----------------------------------------------------------------
+
+    def _is_question(self) -> bool:
+        """Something to answer, and not a request in the form of a question, such as "what is 600 divided by 4" for the calculator."""
+        if not _QUESTION.fullmatch(self.request) or recipe(self.request) or any(is_command(part) for part in parts_of(self.request)[1:]):
+            return False
+        try:
+            return actions.plan(self.request) is None
+        except actions.ActionError:
+            return False
+
+    def _answer(self) -> str:
+        """The answer, if it's in the window in front. This only reads: nothing is clicked, typed or sent."""
+        if self.window is None or not self.window.exists:
+            return ""
+        try:
+            self._permit(self.window)
+        except CannotDo as error:  # an app Caret may not read
+            self.unread = str(error)
+            return ""
+        app = app_name(self.window)
+        self.doing(f"Reading {app}")
+        part = sight.page(self.window, self._read(self.window))
+        lines = screen.read_text(self.window, only_page=part is not None)
+        self._check()
+        model = self.models.write()
+        picture = screen.photo(self.window, part=part) if getattr(model, "eyes", None) else b""  # another language model may not be able to look
+        reply = planner.answer(model, self.request, self.window.title, lines, picture)
+        self._check()
+        self._told(f"Read {app} to answer you", app, "\n".join(lines))
+        return reply
+
+    def _for_a_question(self) -> list[str]:
+        """Steps for a question the window can't answer, such as the weather. They may open or search for something, and nothing else."""
+        def harmless(step: str) -> bool:
+            if step == self.request or (re.match(r"search ", step, re.IGNORECASE) and re.search(r"\b(?:my|our)\b", self.request, re.IGNORECASE)):
+                return False  # the web can't know what is theirs
+            try:
+                job = actions.plan(step)
+            except actions.ActionError:
+                return False
+            return bool(isinstance(job, actions.Plan) and job.opens or isinstance(job, actions.Question) and job.kind)
+        try:
+            steps = self._steps()
+        except (Confused, planner.ModelError):
+            steps = []
+        if steps and all(map(harmless, steps)):
+            return steps
+        search = f"search google for {self.request}"  # the web can't know what is theirs, or what was on screen
+        return [search] if not re.search(r"\b(?:my|our|me|i|we|us|this|that|these|those|here|there)\b", self.request, re.IGNORECASE) and len(self.request.split()) > 2 and harmless(search) else []
+
+    def _no_answer(self) -> str:
+        if self.unread:
+            return f"I can't answer that. {self.unread}"
+        if self.window is not None and planner.stuck(self.request):
+            return f"I don't see anything wrong in {place(self.window)}. What were you trying to do? Say it like “open my downloads” or “click Save”."
+        if self.window is None:
+            return "I can only answer from a window that's open. Open the one you mean, then ask again."
+        return f"I can't see the answer in {app_name(self.window)}. I can only read what's on screen, so try scrolling to it and asking again."
 
     # When Caret is confused ----------------------------------------------------
 
@@ -331,7 +403,7 @@ class Task:
         except planner.ModelError:
             names = []
         self._check()
-        return names
+        return list(dict.fromkeys([*([self.seen] if 0 < len(self.seen) <= 60 and any(control.name == self.seen for control in shown) else []), *names]))[:3]
 
     def _is_file(self, name: str) -> bool:
         try:
@@ -410,7 +482,7 @@ class Task:
             return [self.request] if self.window and _in_paint(self.window) else ["open Paint", self.request]
         if several and (steps := self._simple_steps()):
             return steps
-        if not several and (recipe(self.request) or _CLICK.match(self.request) or (self.window and (_ON_SCREEN.search(self.request) or _ITEM.fullmatch(self.request)))):
+        if not several and (recipe(self.request) or _CLICK.match(self.request) or (self.window and (_ON_SCREEN.search(self.request) or is_item(self.request)))):
             return [self.request]
         unknown = _OPENING.fullmatch(self.request)
         if unknown and len(unknown[1].split()) < 3:
@@ -531,7 +603,8 @@ class Task:
         else:
             raise CannotDo("There are too many items with that name. Say which folder it's in.")
         # The settings model has to pick something, so don't ask it about an app or site we don't know.
-        opening = _ITEM.fullmatch(step) or _OPENING.fullmatch(step) and not re.search(r"\bsettings?\b", step, re.IGNORECASE)
+        # Nor about a button: "click the print button" once opened the printer settings.
+        opening = is_item(step) or (self.window and _CLICK.match(step)) or _OPENING.fullmatch(step) and not re.search(r"\bsettings?\b", step, re.IGNORECASE)
         if job is None and not self.in_app and not recipe(step) and not opening:
             job = actions.plan_with_model(self.models.decide(), step)
         return job
@@ -539,7 +612,7 @@ class Task:
     # Working inside an app ----------------------------------------------------
 
     def _in_app(self, step: str) -> None:
-        if (found := _OPENING.fullmatch(step)) and not self.in_app and not (self.window and _ITEM.fullmatch(step)):
+        if (found := _OPENING.fullmatch(step)) and not self.in_app and not (self.window and is_item(step)):
             raise Confused(f"I couldn't find an app or website called “{found[1]}”, or Caret isn't allowed to open it.", found[1], name=True)
         kind, *parts = recipe(step) or ("click",)
         if self._from_a_note(step):
@@ -630,12 +703,14 @@ class Task:
         exact = named(step, controls)
         if exact is None:
             exact = counted(step, controls)
-        control = controls[self._first(window, step, controls) if exact is None else exact]
+        control = self._first(window, step, controls) if exact is None else controls[exact]
         if control.kind in {"Edit", "Document"}:
             raise CannotDo("I found a text field, but not what to type. Put the words in quotes.")
+        # "Click the yellow one" is one click. Carrying on after it once pressed everything else on the page.
+        once = bool(_CLICK.match(step) or is_item(step))
         done, useless, used = [], [], set()
         seen, warned = {self._look(window, controls)}, False
-        suggestion = "click", control.name, control
+        suggestion = "click", control.name or step, control
         actions_left, until = MOST_ACTIONS, self._worked() + MOST_SECONDS
         while True:
             action, what, control = suggestion
@@ -643,7 +718,7 @@ class Task:
             actions_left -= 1
             if control is not None:
                 used.add((control.kind, control.name))
-            if exact is not None or (action in {"click", "type"} and self.models.decide().yes({"task": step, "window": window.title, "done so far": done[-6:]}, FINISHED) >= 0.5):
+            if exact is not None or once or (action in {"click", "type"} and self.models.decide().yes({"task": step, "window": window.title, "done so far": done[-6:]}, FINISHED) >= 0.5):
                 return
             self._check()
             controls = self._read(window)
@@ -669,18 +744,39 @@ class Task:
                 return
             warned = not moved
 
-    def _first(self, window: Window, step: str, controls: list[Control]) -> int:
+    def _first(self, window: Window, step: str, controls: list[Control]) -> Control:
+        """Names say most, so the decision model chooses by name. The language model looks at the window too, for what names can't say."""
         name, self.start_with = self.start_with, ""
         if name and (picked := next((index for index, control in enumerate(controls) if control.name == name and control.kind not in {"Edit", "Document"}), None)) is not None:
-            return picked
+            return controls[picked]
+        seen = self._by_sight(window, step)
+        if seen and (sight.describes_looks(step) or not seen.name):
+            return seen
+        if self.looked and sight.describes_looks(step):  # the names can't say either, and a guess could press anything
+            self.lost = window, step, controls
+            raise Confused(f"I looked, but I can't see that in {app_name(window)}. What is it called, or where is it?", how_to(window, step))
         choice = choose(self.models.decide(), step, window.title, [control.describe() for control in controls])
         self._check()
-        self.lost = window, step, controls
+        self.lost, self.seen = (window, step, controls), seen.name if seen else ""
         if choice.kind == "ask":
             raise Confused("I'm not sure which item you mean. What is it called on screen?", how_to(window, step))
         if choice.index is None:
             raise Confused(f"I couldn't find that in {app_name(window)}. Try naming the button or field you can see.", how_to(window, step))
-        return choice.index
+        return controls[choice.index]
+
+    def _by_sight(self, window: Window, step: str) -> Control | None:
+        """What the language model sees in a picture of the window. It also finds icons that have no name."""
+        model = self.models.write()
+        if not getattr(model, "eyes", None):  # another language model may not be able to look
+            return None
+        self.doing(f"Looking at {app_name(window)}")
+        self.looked = True
+        try:
+            seen = sight.pick(model, step, window, self._read(window, unnamed=True))
+        except planner.ModelError:  # the names are still there to go by
+            seen = None
+        self._check()
+        return seen
 
     def _fresh(self, controls: list[Control], useless: list[str], used: set) -> list[Control]:
         """What is left to try. Using the same control twice in one step has never helped, and can undo or repeat something."""
@@ -725,12 +821,13 @@ class Task:
             done.append(f"Scrolled {what}" if what else "Went back")
             self._told(done[-1], app_name(window), "")
         else:
-            if RISKY.search(control.name) or self.every_step:
-                self._approve(f"Press “{control.name}”?", [("App", app_name(window)), ("Task", step)], "Caret always asks before this kind of button.")
+            label = control.name or what  # an icon without a name goes by the user's own words for it
+            if RISKY.search(label) or (not control.name and _RISKY_ICON.search(label)) or self.every_step:
+                self._approve(f"Press “{label}”?", [("App", app_name(window)), ("Task", step)], "Caret always asks before this kind of button.")
             self._permit(window)
             hands.click(window, control)
             done.append(f"Used {control.describe()}")
-            self._told(f"Used “{control.name}”", app_name(window), "\n".join(before))
+            self._told(f"Used “{label}”", app_name(window), "\n".join(before))
         self.window = self._settle(window, before)
         return self.window
 
@@ -943,9 +1040,9 @@ class Task:
             raise CannotDo(f"I'm not sure where to type that in {app_name(window)}. Say the name of the field, such as “in the Subject field”.")
         return (named or fields)[choice.index]
 
-    def _read(self, window: Window) -> list[Control]:
+    def _read(self, window: Window, unnamed: bool = False) -> list[Control]:
         try:
-            return screen.read_controls(window)
+            return screen.read_controls(window, unnamed=True) if unnamed else screen.read_controls(window)
         except Exception as error:  # Windows reports a closing window in several ways
             if window.exists:
                 raise CannotDo(f"{app_name(window)} doesn't let other apps read it. It may be running as administrator.") from error
@@ -1001,6 +1098,7 @@ class Task:
             raise Stopped
 
 
+_RISKY_ICON = re.compile(r"\b(?:trash|garbage|bin|basket|cart|cross|x)\b", re.IGNORECASE)  # an icon has no name to go by, so ask
 _OPENING = re.compile(r"(?:open|launch|start|run|fire up|pull up|bring up)(?: up)? (?:the |my )?([\w .+-]+?)(?: app)?", re.IGNORECASE)
 _OPENS = re.compile(r"\b(?:open|launch|start|run|fire up|pull up|bring up|new)\b", re.IGNORECASE)
 _SEVERAL = re.compile(r"\b(?:and|then|after|before)\b|[,;]", re.IGNORECASE)
@@ -1009,6 +1107,9 @@ _PAINT = re.compile(r"(?:ms |microsoft )?paint", re.IGNORECASE)
 _ADD = re.compile(r"(?:(?:in|on|to) (?:the |this |my )?(?:paint|drawing|picture|image|canvas),? )?(?:now |also |and |please )*(?:add|put|include|draw)(?: in)? ((?:an?|some|more|another|extra|two|three|a few) .+?|more|details?)"
                   r"(?: (?:to|in|into|on|next to|beside|near) (?:it|(?:the |this |my )?(?:\w+ )?(?:paint|drawing|picture|image|canvas|corner|background)\b.*))?\W*", re.IGNORECASE)
 _MORE = re.compile(r"(?:some |a few |a bit |a little )?(?:more|extra|additional)?(?: of)? ?(?:details?|things?|stuff|it)?", re.IGNORECASE)
+# "how do I" is left out: Caret's job is to do it.
+_QUESTION = re.compile(r"(?:(?:hey|hi|so|ok|okay|and|please|caret),? )*(?:(?:can|could) you (?:tell me|explain|see|summari[sz]e|describe)|what|what['’]?s|who|who['’]?s|whose|when|which|where|why"
+                       r"|how (?:much|many|long|old|far|big|late|often|does|did|is|are|was|were)|is|are|was|were|does|did|do i|do we|am i|has|have i|have we|explain|describe|summari[sz]e|tell me|read (?:this|it|that) (?:to me|out))\b.*", re.IGNORECASE)
 _PERSONAL = re.compile(r"(?:open|launch|start|run|fire up|pull up|bring up|show me|go to) my ([\w .+-]+?)(?: app)?[.!?]*", re.IGNORECASE)
 _SETTINGS_PAGE = re.compile(r"open .+ settings\W*", re.IGNORECASE)
 _ON_SCREEN = re.compile(r"\b(?:(?:this|that|these|those)(?! (?:week|month|year|morning|afternoon|evening|weekend|pc|computer|laptop)\b)|here|(?:go )?back|next|previous|button|tab|menu|link|scroll)\b|zoom (?:in|out)", re.IGNORECASE)
@@ -1017,6 +1118,8 @@ _PLACES = {"first": 0, "1st": 0, "top": 0, "second": 1, "2nd": 1, "third": 2, "3
 # Something in a list on screen: "open the first video", "play the b99 video".
 _ITEM = re.compile(rf"(?:(?:please|now|just) )?(?:open|play|watch|start|click|tap|select|choose|show me|go to|read)(?: on)? the (?:(?P<place>{'|'.join(_PLACES)}) )?(?:[\w'’&-]+ ){{0,6}}?"
                    r"(?:one|video|short|clip|result|link|song|track|post|article|story|item|product|listing|email|message|picture|image|photo)(?: (?:here|there|on (?:the |this )?(?:screen|page|list)))?[.!?]*", re.IGNORECASE)
+_ITEM_THAT = re.compile(r"(?:(?:please|now|just) )?(?:open|play|watch|start|show me|go to|read) the (?:[\w'’&-]+ ){0,4}?(?:one|video|short|clip|result|link|song|track|post|article|story|item|product|listing|email|message|picture|image|photo)"
+                        r" (?:with|of|about|showing|from|by|where|that|in|at|on|under|below|above|next to) .+", re.IGNORECASE)
 # Answers to a question about what was meant.
 _CANCEL = re.compile(r"(?:no(?:pe|thing| thanks| thank you)?|nah|cancel(?: (?:it|that|this))?|never ?mind|stop(?: it| that)?|forget (?:it|that|about it)|leave it|none(?: of (?:these|those|them))?"
                      r"|neither|close|quit|exit)[.! ]*", re.IGNORECASE)
@@ -1159,6 +1262,11 @@ def named(step: str, controls: list[Control]) -> int | None:
     return matches[0] if len(matches) == 1 else None
 
 
+def is_item(step: str) -> bool:
+    """Something on the page rather than an app, such as "open the first video" or "play the one with the car"."""
+    return bool(_ITEM.fullmatch(step) or _ITEM_THAT.fullmatch(step))
+
+
 def counted(step: str, controls: list[Control]) -> int | None:
     """The control for "the second video". Counting is exact, so no model has to guess.
 
@@ -1171,6 +1279,14 @@ def counted(step: str, controls: list[Control]) -> int | None:
     if page:
         rows = [index for index, control in enumerate(controls) if control.kind == "Hyperlink" and len(control.name) >= 25 and not re.match(r"skip to|go to|sign in", control.name, re.IGNORECASE)
                 and page[0] <= control.rect[0] and page[1] <= control.rect[1] < page[3]]
+        # In a grid everything is equally wide, and there a short title counts as well.
+        links = [index for index, control in enumerate(controls) if control.kind == "Hyperlink" and control.name and control.rect[2] - control.rect[0] >= 150 and control.rect[3] - control.rect[1] >= 60
+                 and page[0] <= control.rect[0] and page[1] <= control.rect[1] < page[3]]
+
+        def wide(index: int) -> int:
+            return controls[index].rect[2] - controls[index].rect[0]
+
+        rows = sorted({*rows, *(index for index in links if sum(abs(wide(index) - wide(other)) <= 4 for other in links) >= 3)})
     else:
         rows = [index for index, control in enumerate(controls) if control.kind in {"ListItem", "DataItem"}]
     titles: dict[str, int] = {}

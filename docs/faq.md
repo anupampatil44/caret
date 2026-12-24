@@ -15,7 +15,7 @@ The installer isn't signed, because a signing certificate costs money. Choose **
 To check your download first, open PowerShell in your Downloads folder and run:
 
 ```powershell
-Get-FileHash Caret-Setup-1.0.0.exe
+Get-FileHash Caret-Setup-1.1.0.exe
 ```
 
 The result should match `SHA256.txt` on the [release page](https://github.com/anupampatil44/caret/releases/latest). Capital letters don't matter.
@@ -79,7 +79,7 @@ The **X** only closes the window. Caret stays in the tray, next to the clock, so
 
 ### It can't see anything in my app
 
-Caret reads apps through Windows' accessibility interface, not pictures. Games, drawing canvases and some older apps offer little or nothing to read. Paint is the exception: it draws only where the picture is empty, and it looks at the picture when you ask for more detail. It also can't work with apps running as administrator.
+Caret can only click what an app describes to Windows. Games, drawing canvases and some older apps describe little or nothing. Caret can still look at them and tell you what it sees, but it doesn't click on a guess. Paint is the exception: it draws only where the picture is empty. It also can't work with apps running as administrator.
 
 ### "Documents already has something called…"
 
@@ -125,7 +125,7 @@ Your screen and files are never sent anywhere. Two things go to a search service
 
 ### Does it record my screen?
 
-No. It takes a screenshot only in Paint, to find empty space, and if you ask for more detail, so the language model on your PC can look at the drawing. Screenshots are never saved or sent. Otherwise it reads the names of buttons, fields and lists in the window you're working in, and only while it's doing a task.
+No. During a task, it may take a single screenshot of the window you're working in, so the language model on your PC can find something or answer you. It does that only in apps you've allowed. Screenshots are never saved or sent.
 
 ### What does it remember?
 

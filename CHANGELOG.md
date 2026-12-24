@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0 (December 2026)
+
+- **Answers questions** about the window in front, such as `what am I looking at?` or `what does this error mean?`. Before, it tried to turn them into actions, and could even type your question into the app.
+- **Handles vague messages,** such as `hmm`, `this isn't working` or `help`, with a written reply.
+- **Looks at the window in every app you allow,** not only Paint. You can say `the yellow video`, `the one with the car` or `the gear icon`, and use icons that have no name. Screenshots stay on your PC and are never saved.
+- `click` means one click. Caret used to carry on when it wasn't sure it had finished.
+- Counts short titles too, so `the first video` is really the first one.
+- `click the print button` no longer opens the printer settings.
+
 ## 1.0.0 (December 2026)
 
 The first release.

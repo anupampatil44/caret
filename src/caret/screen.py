@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Any
 
+import comtypes
 import comtypes.client
 import comtypes.gen
 from comtypes import COMMETHOD, GUID, HRESULT, IUnknown
@@ -33,6 +34,17 @@ gdi32.CreateCompatibleBitmap.argtypes, gdi32.CreateCompatibleBitmap.restype = [w
 gdi32.SelectObject.argtypes, gdi32.SelectObject.restype = [wintypes.HDC, wintypes.HGDIOBJ], wintypes.HGDIOBJ
 gdi32.BitBlt.argtypes = [wintypes.HDC, *[ctypes.c_int] * 4, wintypes.HDC, ctypes.c_int, ctypes.c_int, wintypes.DWORD]
 gdi32.GetDIBits.argtypes = [wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT, ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT]
+gdi32.StretchBlt.argtypes = [wintypes.HDC, *[ctypes.c_int] * 4, wintypes.HDC, *[ctypes.c_int] * 4, wintypes.DWORD]
+gdi32.SetStretchBltMode.argtypes = [wintypes.HDC, ctypes.c_int]
+gdi32.SetBrushOrgEx.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+user32.PrintWindow.argtypes = [wintypes.HWND, wintypes.HDC, wintypes.UINT]
+user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+user32.IsIconic.argtypes = [wintypes.HWND]
+gdi32.CreateSolidBrush.argtypes, gdi32.CreateSolidBrush.restype = [wintypes.DWORD], wintypes.HGDIOBJ
+gdi32.CreateFontW.argtypes, gdi32.CreateFontW.restype = [*[ctypes.c_int] * 5, *[wintypes.DWORD] * 8, wintypes.LPCWSTR], wintypes.HGDIOBJ
+gdi32.SetTextColor.argtypes, gdi32.SetBkMode.argtypes = [wintypes.HDC, wintypes.DWORD], [wintypes.HDC, ctypes.c_int]
+user32.FrameRect.argtypes = user32.FillRect.argtypes = [wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.HGDIOBJ]
+user32.DrawTextW.argtypes = [wintypes.HDC, wintypes.LPCWSTR, ctypes.c_int, ctypes.POINTER(wintypes.RECT), wintypes.UINT]
 gdi32.DeleteObject.argtypes, gdi32.DeleteDC.argtypes = [wintypes.HGDIOBJ], [wintypes.HDC]
 kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 kernel32.OpenProcess.restype = wintypes.HANDLE
@@ -42,6 +54,7 @@ kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD,
 SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
 MOST_CONTROLS = 250
 VALUE_LIMIT = 80
+MOST_TEXT = 7000  # letters of a window's text, which leaves the language model room to answer
 
 # Windows UI Automation property numbers.
 NAME, KIND, ENABLED, OFFSCREEN, PASSWORD, RECT = 30005, 30003, 30010, 30022, 30019, 30001
@@ -51,6 +64,7 @@ CACHED = (ID, CLASS, NAME, KIND, ENABLED, OFFSCREEN, PASSWORD, RECT, HAS_VALUE, 
 KINDS = {50000: "Button", 50002: "CheckBox", 50003: "ComboBox", 50004: "Edit", 50005: "Hyperlink", 50007: "ListItem", 50011: "MenuItem",
          50013: "RadioButton", 50015: "Slider", 50016: "Spinner", 50019: "TabItem", 50024: "TreeItem", 50029: "DataItem", 50030: "Document",
          50031: "SplitButton"}
+TEXT = 50020  # plain words. Nothing to click, so it is only read for a question
 WITH_VALUE = {"Edit", "ComboBox", "Document", "Spinner", "Slider"}
 
 
@@ -105,8 +119,8 @@ def front_window() -> Window | None:
     return _describe(user32.GetForegroundWindow())
 
 
-def read_controls(window: Window) -> list[Control]:
-    """Usable controls in screen order. One request fetches everything, instead of one per control."""
+def read_controls(window: Window, unnamed: bool = False) -> list[Control]:
+    """Usable controls in screen order, and with `unnamed` also those that only a picture can tell apart. One request fetches everything, instead of one per control."""
     client = _client()
     request = client.CreateCacheRequest()
     for number in CACHED:
@@ -117,7 +131,7 @@ def read_controls(window: Window) -> list[Control]:
     elements = root.FindAllBuildCache(4, client.CreateAndCondition(usable, kinds), request)  # 4 = all descendants
     controls = []
     for index in range(elements.Length):
-        control = _control(elements.GetElement(index))
+        control = _control(elements.GetElement(index), unnamed)
         if control is None:
             continue
         if controls and _same_place(controls[-1], control):  # Paint wraps every shape button in a list item of the same name
@@ -127,6 +141,61 @@ def read_controls(window: Window) -> list[Control]:
         if len(controls) >= MOST_CONTROLS:
             break
     return controls
+
+
+def read_text(window: Window, only_page: bool = False) -> list[str]:
+    """What a person could read in this window now, for a question about it. The page or document comes first, then the rest."""
+    client = _client()
+    request = client.CreateCacheRequest()
+    for number in CACHED:
+        request.AddProperty(number)
+    kinds = client.CreateOrConditionFromArray([client.CreatePropertyCondition(KIND, number) for number in (*KINDS, TEXT)])
+    elements = client.ElementFromHandle(window.handle).FindAllBuildCache(4, client.CreateAndCondition(client.CreatePropertyCondition(OFFSCREEN, False), kinds), request)
+    parts, page = [], None
+    for index in range(min(elements.Length, 3000)):
+        element = elements.GetElement(index)
+        read = element.GetCachedPropertyValue
+        kind = KINDS.get(read(KIND), "Text")
+        if read(CLASS) == "UIProperty":
+            continue
+        left, top, width, height = (int(part) for part in read(RECT))
+        if kind == "Document" and page is None:
+            page = left, top, left + width, top + height
+        name, value = " ".join(str(read(NAME) or "").split())[:400], ""
+        if read(PASSWORD):  # never read, not even its length
+            value = "(password)"
+        elif kind in WITH_VALUE:
+            value = " ".join(str(read(VALUE) or "").split()) if read(HAS_VALUE) else ""
+            if kind in {"Edit", "Document"}:
+                value = "" if value.startswith(("http:", "https:", "file:")) else value or _visible_text(element)  # a page's value is its address
+        elif read(HAS_TOGGLE):
+            value = {0: "Off", 1: "On"}.get(read(TOGGLE), "")
+        if name or value:
+            parts.append(((left, top), name if kind == "Text" else f'{kind} "{name}"' + (f" = {value[:4000]}" if value else ""), name))
+    inside = [page is not None and page[0] <= x < page[2] and page[1] <= y < page[3] for (x, y), *_ in parts]
+    lines, room = [], MOST_TEXT
+    for wanted in ((True,) if only_page and any(inside) else (True, False)):  # in a browser the rest is tabs and toolbars
+        for (_, line, name), here in zip(parts, inside):
+            # A row in a list often repeats the text inside it.
+            if here is not wanted or (name and line == name and any(name in earlier for earlier in lines[-6:])):
+                continue
+            if len(line) > room:
+                return [*lines, line[:room]] if room > 40 else lines
+            lines.append(line)
+            room -= len(line) + 1
+    return lines
+
+
+def _visible_text(element) -> str:
+    """The part of a document that is on screen, from apps such as Word that don't give it as a value."""
+    try:
+        pattern = element.GetCurrentPattern(10014)
+        if not pattern:
+            return ""
+        ranges = pattern.QueryInterface(comtypes.gen.UIAutomationClient.IUIAutomationTextPattern).GetVisibleRanges()
+        return " ".join(" ".join(ranges.GetElement(index).GetText(4000) for index in range(min(ranges.Length, 200))).split())
+    except (comtypes.COMError, ValueError):
+        return ""
 
 
 def _same_place(outer: Control, inner: Control) -> bool:
@@ -185,6 +254,81 @@ def picture(area: tuple[int, int, int, int], widest: int = 520) -> bytes:
     if not pixels:
         return b""
     step = -(-wide // widest)
+    return _png(pixels, wide, step)
+
+
+def photo(window: Window, widest: int = 1280, marks: dict[int, tuple[int, int, int, int]] | None = None, part: tuple[int, int, int, int] | None = None) -> bytes:
+    """A PNG of this window, or of one `part` of it, with a number on each of `marks`. For the model on this PC only: it's kept in memory and never saved."""
+    area = _area(window)
+    left, top, right, bottom = (max(area[0], part[0]), max(area[1], part[1]), min(area[2], part[2]), min(area[3], part[3])) if part else area
+    wide, tall = right - left, bottom - top
+    if wide <= 0 or tall <= 0:
+        return b""
+    scale = min(widest / max(wide, tall), 1 if wide > 200 else 4)  # an icon alone is too small to recognise
+    across, down = max(1, round(wide * scale)), max(1, round(tall * scale))
+
+    def paint(small, full):
+        gdi32.StretchBlt(small, 0, 0, across, down, full, left - area[0], top - area[1], wide, tall, 0x00CC0020)
+        for number, box in (marks or {}).items():
+            _number(small, number, *(round((value - (top if side % 2 else left)) * scale) for side, value in enumerate(box)))
+
+    return _painted(window, area, across, down, paint)
+
+
+def _area(window: Window) -> tuple[int, int, int, int]:
+    box = wintypes.RECT()
+    if user32.IsIconic(window.handle) or not user32.GetWindowRect(window.handle, ctypes.byref(box)):
+        return 0, 0, 0, 0
+    return box.left, box.top, box.right, box.bottom
+
+
+def _number(canvas, number: int, left: int, top: int, right: int, bottom: int) -> None:
+    """A pink label, a colour few apps use."""
+    pink = gdi32.CreateSolidBrush(0xB400FF)
+    font = gdi32.CreateFontW(-17, 0, 0, 0, 700, 0, 0, 0, 0, 0, 0, 4, 0, "Segoe UI")
+    try:
+        user32.FrameRect(canvas, ctypes.byref(wintypes.RECT(left, top, right, bottom)), pink)
+        label = wintypes.RECT(left, top, left + 12 + 10 * len(str(number)), top + 20)
+        user32.FillRect(canvas, ctypes.byref(label), pink)
+        before = gdi32.SelectObject(canvas, font)
+        gdi32.SetTextColor(canvas, 0xFFFFFF)
+        gdi32.SetBkMode(canvas, 1)
+        user32.DrawTextW(canvas, str(number), -1, ctypes.byref(label), 0x25)  # in the middle, on one line
+        gdi32.SelectObject(canvas, before)
+    finally:
+        gdi32.DeleteObject(pink)
+        gdi32.DeleteObject(font)
+
+
+def _painted(window: Window, area: tuple[int, int, int, int], across: int, down: int, paint) -> bytes:
+    """The window draws itself, so nothing that covers it, such as a chat or Caret's own card, can end up in the picture."""
+    wide, tall = area[2] - area[0], area[3] - area[1]
+    if wide <= 0 or tall <= 0 or across <= 0 or down <= 0:
+        return b""
+    screen = user32.GetDC(None)
+    full, small = gdi32.CreateCompatibleDC(screen), gdi32.CreateCompatibleDC(screen)
+    whole, little = gdi32.CreateCompatibleBitmap(screen, wide, tall), gdi32.CreateCompatibleBitmap(screen, across, down)
+    header, pixels = (wintypes.DWORD * 10)(40, across, -down & 0xFFFFFFFF, 32 << 16 | 1), (ctypes.c_char * (across * down * 4))()
+    try:
+        old_full, old_small = gdi32.SelectObject(full, whole), gdi32.SelectObject(small, little)
+        drawn = user32.PrintWindow(window.handle, full, 2)  # 2 = also what the graphics card draws, as in browsers
+        gdi32.SetStretchBltMode(small, 4)  # 4 = blend, so small text stays readable
+        gdi32.SetBrushOrgEx(small, 0, 0, None)
+        paint(small, full)
+        gdi32.SelectObject(full, old_full)
+        gdi32.SelectObject(small, old_small)
+        read = gdi32.GetDIBits(small, little, 0, down, pixels, header, 0)
+    finally:
+        for item in (whole, little):
+            gdi32.DeleteObject(item)
+        for item in (full, small):
+            gdi32.DeleteDC(item)
+        user32.ReleaseDC(None, screen)
+    raw = pixels.raw
+    return b"" if not drawn or not read or raw[:4] * (across * down) == raw else _png(raw, across)  # some apps draw nothing but one colour
+
+
+def _png(pixels: bytes, wide: int, step: int = 1) -> bytes:
     lines, across = [], len(range(0, wide, step))
     for start in range(0, len(pixels), wide * 4 * step):
         row, line = pixels[start : start + wide * 4], bytearray(across * 3)
@@ -193,7 +337,7 @@ def picture(area: tuple[int, int, int, int], widest: int = 520) -> bytes:
 
     def part(kind: bytes, data: bytes) -> bytes:
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-    return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", across, len(lines), 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(b"".join(lines))) + part(b"IEND", b"")
+    return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", across, len(lines), 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(b"".join(lines), 1)) + part(b"IEND", b"")
 
 
 def _pixels(area: tuple[int, int, int, int]) -> bytes:
@@ -224,12 +368,12 @@ def _client():
     return client
 
 
-def _control(element) -> Control | None:
+def _control(element, unnamed: bool = False) -> Control | None:
     read = element.GetCachedPropertyValue
     kind = KINDS.get(read(KIND), "")
     name = _short(read(NAME))
     # In file lists every row holds hidden "Name" boxes, and typing in one renames that file.
-    if not kind or read(CLASS) == "UIProperty" or (not name and kind not in {"Edit", "Document"}):
+    if not kind or read(CLASS) == "UIProperty" or (not name and kind not in {"Edit", "Document"} and not (unnamed and kind in {"Button", "Hyperlink", "MenuItem", "SplitButton"})):
         return None
     password = bool(read(PASSWORD))
     value = state = ""
