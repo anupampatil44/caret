@@ -19,7 +19,7 @@ from pathlib import Path
 import comtypes
 import webview
 
-from caret import __version__, actions, apps, models, runtime, screen, store
+from caret import __version__, actions, apps, lookup, models, runtime, screen, store
 from caret.agent import Ask, Task
 from caret.screen import kernel32, user32
 
@@ -63,7 +63,8 @@ class Api:
 
     def state(self) -> dict:
         return {"version": __version__, "settings": self._settings, "startup": _starts_with_windows(), "suggestions": SUGGESTIONS, "runs": store.history()[::-1][:200],
-                "current": self._current, "installed": models.installed(), "models": self._models(), "card": self._card(), "keyProblems": self._keys.problems}
+                "current": self._current, "installed": models.installed(), "models": self._models(), "card": self._card(), "keyProblems": self._keys.problems,
+                "choices": self._choices, "apps": self._apps}
 
     def _push(self, **changes) -> None:
         for window in (self._main, self._float):
@@ -94,7 +95,15 @@ class Api:
         self._place("bar")
         threading.Thread(target=self._warm, daemon=True).start()
 
+    def _look_at_apps(self) -> None:
+        """Runs on the desk thread. Notices apps added or removed since last time."""
+        apps.load_apps.cache_clear()
+        self._choices, self._apps = apps.choices(), sorted(set(apps.allowed_names()))
+        self._push(choices=self._choices, apps=self._apps)
+
     def _warm(self) -> None:
+        if not self._busy.locked():
+            self._worker.submit(self._look_at_apps)
         if self._busy.locked() or not models.installed():
             return
         try:
@@ -130,7 +139,8 @@ class Api:
     def _work(self, request: str) -> None:
         current = self._current
         try:
-            task = Task(request, self._target, self._engine, self._told, self._ask, store.permission, self._remember, self._stop, self._settings["every_step"], self._settings["web_help"])
+            task = Task(request, self._target, self._engine, self._told, self._ask, store.permission, self._remember, self._stop, self._settings["every_step"],
+                        self._settings["web_help"], self._settings["ask_search"], self._doing)
             result = task.run()
             self._undo = result.undo
             seconds = round(time.time() - current["started"], 1)
@@ -142,9 +152,15 @@ class Api:
             current.update(status="failed", message="Something went wrong inside Caret. The details are in caret.log.", seconds=0, ask=None)
         finally:
             self._busy.release()
-        self._push(current=current, runs=store.history()[::-1][:200])
+        self._settings = store.settings()  # the task may have remembered something
+        self._push(current=current, runs=store.history()[::-1][:200], settings=self._settings)
+
+    def _doing(self, text: str) -> None:
+        self._current["doing"] = text
+        self._push(current=self._current)
 
     def _told(self, title: str, app: str, read: str) -> None:
+        self._current["doing"] = ""
         self._current["steps"].append({"title": title, "app": app, "at": round(time.time() - self._current["started"], 1)})
         self._reads.setdefault(self._current["id"], []).append(read)
         while len(self._reads) > 50:
@@ -211,6 +227,12 @@ class Api:
                 self._keys.set({name: self._settings[name] for name in self._keys.actions})
         self._push(settings=self._settings, keyProblems=self._keys.problems, keyRefused=refused)
 
+    def forget(self) -> None:
+        for key in ("defaults", "names", "declined"):
+            store.save(key, store.DEFAULTS[key])
+        self._settings = store.settings()
+        self._push(settings=self._settings)
+
     def set_permission(self, app: str, answer: str) -> None:
         self._remember(app, answer)
 
@@ -260,7 +282,7 @@ class Api:
         self._job(lambda: self._try_model(self._found[model], job))
 
     def open_link(self, link: str) -> None:
-        if str(link).startswith(models.SITE + "/"):
+        if str(link).startswith(models.SITE + "/") or link in lookup.LINKS:
             os.startfile(link)
 
     def use_model(self, model: str, job: str) -> None:
@@ -343,10 +365,11 @@ class Api:
         self._quitting = True
         self.stop()
         self._engine.close(wait=2)
-        for window in (self._float, self._main):
+        for window in list(webview.windows):  # includes a search that is still open
             window.destroy()
 
     _height, _shape, _shown, _offered = 330, "bar", False, (models.RECOMMENDED, "decide")
+    _choices, _apps = [], []
 
     def _handle(self) -> int:
         return int(self._float.native.Handle.ToInt64())
@@ -386,7 +409,7 @@ class Api:
         self._push(keyProblems=self._keys.problems)
         if not hidden or not models.installed():
             self.show_main()
-        self._worker.submit(apps.load_apps)  # so the first "open…" is quick
+        self._worker.submit(self._look_at_apps)  # also makes the first "open…" quick
         while not self._quitting:
             time.sleep(60)
             self._worker.submit(self._engine.rest)

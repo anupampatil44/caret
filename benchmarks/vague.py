@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from caret import actions, apps, planner  # noqa: E402
+from caret import actions, apps, planner, store  # noqa: E402
 from caret.agent import Confused, Task, recipe  # noqa: E402
 from caret.models import FOLDER, PLANNER  # noqa: E402
 from caret.runtime import LocalModel, ModelError  # noqa: E402
@@ -95,6 +95,9 @@ if __name__ == "__main__":
     options = parser.parse_args()
     installed = tuple(apps.App(name, name) for name in APPS)
     apps.load_apps = lambda: installed
+    store.SETTINGS = Path("no saved settings")
+    usual = {"browser": "Google Chrome", "email": "Outlook", "music": "Media Player"}
+    apps.windows_default = lambda kind: next((app for app in installed if app.name == usual.get(kind)), None)
     actions.plan_with_model = lambda *_: None  # the settings guess has its own benchmark
     for name in options.models:
         good, unsure, times = 0, 0, []

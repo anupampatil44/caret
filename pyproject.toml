@@ -1,6 +1,6 @@
 [project]
 name = "caret"
-description = "Tell your PC what to do. Private, offline computer use for Windows."
+description = "Tell your PC what to do. Computer use for Windows, with AI that runs on your PC."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"

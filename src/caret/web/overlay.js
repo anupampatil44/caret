@@ -53,8 +53,8 @@ function commandBar(app) {
   draw();
   queueMicrotask(() => input.focus());
   return h("main", { class: "surface bar" },
-    h("div", { class: "bar-top" }, logo(28), input, privateBadge()), list,
-    h("div", { class: "bar-footer" }, h("span", null, "The AI runs on this PC."), h("span", { class: "bar-keys" }, h("kbd", null, "Esc"), "to close")));
+    h("div", { class: "bar-top" }, logo(28), input, localBadge(app)), list,
+    h("div", { class: "bar-footer" }, h("span", null, `${onlineNote(app)}.`), h("span", { class: "bar-keys" }, h("kbd", null, "Esc"), "to close")));
 }
 
 function runningPill(app) {
@@ -67,7 +67,7 @@ function runningPill(app) {
   const last = current.steps.at(-1);
   const count = `${current.steps.length} ${current.steps.length === 1 ? "step" : "steps"}`;
   const looks = {
-    working: { mark: h("span", { class: "spinner" }), title: state.stopping ? "Stopping…" : last ? last.title : "Getting ready…", detail: current.task },
+    working: { mark: h("span", { class: "spinner" }), title: state.stopping ? "Stopping…" : current.doing || (last ? last.title : "Getting ready…"), detail: current.task },
     done: { mark: h("span", { class: "mark mark-done" }, icon("check", 16)), title: current.message, detail: count },
     failed: { mark: h("span", { class: "mark mark-failed" }, icon("alert", 16)), title: "Caret couldn't finish", detail: current.message },
     stopped: { mark: h("span", { class: "mark" }, icon("stop", 16)), title: "Stopped", detail: `Nothing more will happen. Finished ${count}.` },

@@ -5,12 +5,15 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
 from pathlib import Path
 
 from caret.runtime import HOME
 
 SETTINGS, HISTORY = HOME / "settings.json", HOME / "history.jsonl"
-DEFAULTS = {"theme": "system", "gpu": True, "every_step": False, "web_help": True, "open_keys": "alt+shift+space", "stop_keys": "alt+shift+backspace", "ready": False, "permissions": {}}
+DEFAULTS = {"theme": "system", "gpu": True, "every_step": False, "web_help": "parallel", "ask_search": False, "open_keys": "alt+shift+space", "stop_keys": "alt+shift+backspace", "ready": False, "permissions": {},
+            # What Caret remembers: the app for each job, what the user's own names mean, and the offers they said no to.
+            "defaults": {}, "names": {}, "declined": []}
 
 
 def settings() -> dict:
@@ -23,13 +26,17 @@ def settings() -> dict:
     return {key: saved[key] if isinstance(saved.get(key), type(value)) else value for key, value in DEFAULTS.items()}
 
 
+_saving = threading.Lock()  # the screens and a task can save at the same moment
+
+
 def save(key: str, value) -> None:
     if key not in DEFAULTS or not isinstance(value, type(DEFAULTS[key])):
         raise ValueError(key)
     SETTINGS.parent.mkdir(parents=True, exist_ok=True)
-    temporary = SETTINGS.with_suffix(".tmp")
-    temporary.write_text(json.dumps({**settings(), key: value}, indent=2), encoding="utf-8")
-    os.replace(temporary, SETTINGS)
+    with _saving:
+        temporary = SETTINGS.with_suffix(".tmp")
+        temporary.write_text(json.dumps({**settings(), key: value}, indent=2), encoding="utf-8")
+        os.replace(temporary, SETTINGS)
 
 
 def permission(app: str) -> str:

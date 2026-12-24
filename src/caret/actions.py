@@ -23,6 +23,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import quote_plus
 
+from caret import apps
 from caret.apps import resolve_app, similar
 
 
@@ -42,6 +43,7 @@ class Plan:
     approve: str = ""
     finishes: bool = True  # False when this only gets to the right place, such as a settings page
     opens: str = ""  # the app or page whose window comes up, so a later step can work in it
+    browser: str = ""  # the browser the request named
 
 
 @dataclass(frozen=True)
@@ -136,7 +138,7 @@ _PROGRAMS = {".exe", ".com", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".
              ".reg", ".lnk", ".url", ".jar", ".py", ".pyw", ".cpl", ".msc", ".pif", ".inf", ".iso", ".img", ".vhd", ".vhdx", ".chm", ".application",
              ".settingcontent-ms", ".library-ms", ".search-ms", ".appinstaller", ".gadget", ".xll"}
 
-_BROWSERS = {"chrome": "chrome.exe", "google chrome": "chrome.exe", "edge": "msedge.exe", "microsoft edge": "msedge.exe", "firefox": "firefox.exe", "brave": "brave.exe"}
+_BROWSERS = {"chrome": "chrome.exe", "google chrome": "chrome.exe", "edge": "msedge.exe", "microsoft edge": "msedge.exe", "firefox": "firefox.exe", "mozilla firefox": "firefox.exe", "brave": "brave.exe"}
 _BROWSER = "|".join(sorted(_BROWSERS, key=len, reverse=True))
 _ADDRESS = re.compile(r"(?:https?://)?(?:[a-z0-9-]+\.)+(?:com|org|net|io|gov|edu|dev|app|co|uk|in|ai|me|tv|info)(?:/[^\s\"]*)?", re.IGNORECASE)
 # shortcut: well-known names only, add more here. Any other site works by its address.
@@ -413,12 +415,13 @@ def _by_name(name: str, folders: dict[str, Path]) -> Plan | None:
         return Plan(f"Open {folder.name}", lambda: _start(str(folder), folder.name), opens=folder.name)
     if _ADDRESS.fullmatch(name):
         return _website(name)
-    app = resolve_app(re.sub(r"^(?:the )|(?: app)$", "", name, flags=re.IGNORECASE))
+    short = re.sub(r"^(?:the )|(?: app)$", "", name, flags=re.IGNORECASE)
+    app = resolve_app(short)
     if app is None or app.name.casefold() != name.casefold():  # "google" is the site, not Google Chrome
         if site := _website(name):
             return site
     if app:
-        return Plan(f"Open {app.name}", lambda: _start(app.target, app.name), opens=app.name)
+        return _say_if_gone(apps.CALLED.get(short.casefold()), Plan(f"Open {app.name}", lambda: _start(app.target, app.name), opens=app.name))
     known = re.sub(r"^microsoft | (?:app|online|web)$", "", name.casefold())
     if known not in _ONLINE:
         return None
@@ -430,6 +433,18 @@ def _by_name(name: str, folders: dict[str, Path]) -> Plan | None:
         return Done(f"{title} isn't installed, so I opened it on the web.")
 
     return replace(online, summary=f"Open {title} on the web", run=run)
+
+
+def _say_if_gone(kind: str | None, job: Plan) -> Plan:
+    """Tells the user when the app they chose for this is no longer installed."""
+    if not kind or not (name := apps.gone(kind)):
+        return job
+
+    def run() -> Done:
+        done = job.run()
+        return replace(done, message=f"{name} isn't installed any more, so I used another app. {done.message}")
+
+    return replace(job, run=run)
 
 
 def _suggest(what: str) -> Question | None:
@@ -452,16 +467,18 @@ def _search_site(site: str, words: str, browser: str) -> Plan:
 
 
 def web_search(words: str) -> Plan:
-    """Shows results in the browser for the user to read. Caret doesn't read them."""
-    return _browse("duckduckgo.com/?q=" + quote_plus(words), "web search", "")
+    """Shows Google's AI Mode in the browser for the user to read. Caret doesn't read it."""
+    return _browse("google.com/search?udm=50&q=" + quote_plus(words), "web search", "")
 
 
 def _browse(address: str, name: str, browser: str) -> Plan:
     address = address if "://" in address else f"https://{address}"
     if not browser:
-        return Plan(f"Open {name} in your browser", lambda: _start(address, name), address, opens=name)
+        mine = apps.saved("browser")
+        program = _BROWSERS.get(mine.name.casefold()) if mine else None
+        return _say_if_gone("browser", Plan(f"Open {name} in your browser", lambda: _start(program, name, address) if program else _start(address, name), address, opens=name))
     name_in = f"{name} in {browser.title()}"
-    return Plan(f"Open {name_in}", lambda: _start(_BROWSERS[browser.casefold()], name_in, address), address, opens=name)
+    return Plan(f"Open {name_in}", lambda: _start(_BROWSERS[browser.casefold()], name_in, address), address, opens=name, browser=browser)
 
 
 # Sound and screenshots -------------------------------------------------------

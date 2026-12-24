@@ -19,7 +19,7 @@ function mainWindow(app) {
         type: "button", class: `nav-item${key === page ? " is-current" : ""}`, "aria-current": key === page ? "page" : null, "data-key": `nav-${key}`,
         onclick: () => app.go(key),
       }, icon(iconName), h("span", null, label))),
-      h("div", { class: "sidebar-foot" }, privateBadge(), h("span", null, "The AI runs on this PC"))),
+      h("div", { class: "sidebar-foot" }, localBadge(app), h("span", null, onlineNote(app)))),
     h("main", { class: "content", tabindex: "-1" }, pages[page](app, runId)));
 }
 
@@ -82,7 +82,7 @@ function activityPage(app) {
   }
   draw();
   return [
-    pageHead("Activity", "Everything Caret has done, kept only on this PC.",
+    pageHead("Activity", "Everything Caret has done. This list is kept only on this PC.",
       button("Export", { iconName: "export", onClick: async () => app.set({ note: await app.api.export_history() }), disabled: !state.runs.length })),
     state.note && notice("private", "check", state.note, "Each entry carries a fingerprint of the one before, so edits show."),
     h("div", { class: "toolbar" }, searchBox("Search tasks and apps", state.search, (value) => { state.search = value; draw(); }),
@@ -113,8 +113,8 @@ function runPage(app, runId) {
           h("span", { class: "step-dot" }), h("span", { class: "step-text" }, h("span", { class: "step-title" }, step.title), h("span", { class: "step-sub" }, `${step.app} · ${elapsed(step.at)}`)))))),
       h("section", { class: "panel sent", "aria-label": "What Caret read", "aria-live": "polite" },
         h("h2", null, "What Caret read"),
-        run.steps[chosen].app === "Web" ? notice("warn", "alert", "This step used the internet", "You agreed to send the words in its title. This is what came back.")
-          : notice("private", "shieldCheck", "Read on this PC", "The models read this text here. It wasn't sent to an AI service."),
+        run.steps[chosen].app === "Web" ? notice("warn", "alert", "This step used the internet", "The words in its title went to the service named there. This is what came back.")
+          : notice("private", "shieldCheck", "Read on this PC", "The models read this text here. It wasn't sent online."),
         read ? h("pre", { tabindex: "0" }, read)
           : h("p", { class: "muted" }, state.reads ? "This step didn't need to read anything." : "This text is kept only until Caret closes, so it's gone for this task."))),
   ];
@@ -220,11 +220,51 @@ function settingsPage(app) {
       row("Start with Windows", "Caret waits quietly in the tray.", toggle("Start with Windows", startup, (value) => app.api.set_startup(value), "startup"))),
     group("Approvals",
       row("Ask before every step", "Sending, buying, deleting, installing and signing in always need your approval.", toggle("Ask before every step", settings.every_step, (value) => app.setting("every_step", value), "every"))),
+    memoryGroup(app),
     group("Privacy",
-      row("Web help", "When Caret doesn't understand something, it can offer a web search. It shows you the exact words and asks every time.", toggle("Web help", settings.web_help, (value) => app.setting("web_help", value), "web-help")),
+      row("Web help", webHelpNote(app), pick("Web help", [["parallel", "Parallel"], ["google", "Google"], ["off", "Off"]], settings.web_help, (value) => app.setting("web_help", value), "web-help")),
+      settings.web_help !== "off" && row("Ask before searching", "Shows you the words first, every time.", toggle("Ask before searching", settings.ask_search, (value) => app.setting("ask_search", value), "ask-search")),
       row("Delete history", "Removes every saved task from this PC.", button("Delete", { kind: "danger", onClick: () => app.api.delete_history(), disabled: !app.state.runs.length }))),
     h("p", { class: "version" }, `Caret ${app.state.version}`),
   ];
+}
+
+function pick(label, options, value, onChange, key) {
+  return h("select", { "aria-label": label, "data-key": key, onchange: (event) => onChange(event.target.value) }, options.map(([id, text]) => h("option", { value: id, selected: id === value }, text)));
+}
+
+function webHelpNote(app) {
+  const link = (text, address) => h("button", { type: "button", class: "link", onclick: () => app.api.open_link(address) }, text);
+  return {
+    parallel: ["When you name something Caret doesn't know, it looks that name up by itself. Parallel receives the name and your IP address, and may use search words for training. ", link("Terms", "https://parallel.ai/customer-terms"), link("Privacy policy", "https://parallel.ai/privacy-policy")],
+    google: "When you name something Caret doesn't know, it looks that name up by itself. Google receives the name and your IP address. Google doesn't allow automated searches, so it may show you a robot check.",
+    off: "Caret never searches by itself. It asks you a question instead.",
+  }[app.state.settings.web_help];
+}
+
+// One row per job, such as Web browser, with only the apps on this PC.
+function defaultRows(app) {
+  const { defaults } = app.state.settings;
+  return app.state.choices.map(({ kind, label, windows, apps }) => {
+    const saved = defaults[kind] || "", gone = saved && !app.state.apps.includes(saved);
+    const change = (name) => { const { [kind]: _, ...rest } = defaults; app.setting("defaults", name ? { ...rest, [kind]: name } : rest); };
+    return row(label, gone && `${saved} isn't installed any more, so Caret uses ${windows || "another app"}.`,
+      pick(label, [["", windows ? `Same as Windows (${windows})` : "No preference"], ...[...apps, ...(saved && !apps.includes(saved) ? [saved] : [])].map((name) => [name, name])], saved, change, `default-${kind}`));
+  });
+}
+
+function memoryGroup(app) {
+  const { settings: { defaults, names, declined }, apps } = app.state;
+  const nothing = !Object.keys(defaults).length && !Object.keys(names).length && !declined.length;
+  const without = (name) => Object.fromEntries(Object.entries(names).filter(([key]) => key !== name));
+  return group("Memory", ...defaultRows(app),
+    ...Object.entries(names).map(([name, saved]) => row(`“My ${name}”`, !apps.includes(saved) && `${saved} isn't installed any more.`, h("div", { class: "row-buttons" },
+      pick(`What “my ${name}” means`, [...new Set([saved, ...apps])].map((item) => [item, item]), saved, (item) => app.setting("names", { ...names, [name]: item }), `name-${name}`),
+      button("Forget", { onClick: () => app.setting("names", without(name)) })))),
+    ...declined.map((item) => row(item[0] === "browser" ? `Not always ${item[1]} for websites` : `Not always ${item[1]} for “${item[0]}”`, "You said no, so Caret won't ask again.",
+      button("Forget", { onClick: () => app.setting("declined", declined.filter((other) => other !== item)) }))),
+    row("Forget everything", "Only these choices are remembered, and only on this PC. Caret never guesses them from your history.",
+      button("Forget", { kind: "danger", disabled: nothing, onClick: () => app.api.forget() })));
 }
 
 function keyRecorder(app, name) {
@@ -246,14 +286,23 @@ function setupWindow(app) {
   const { state } = app;
   const point = (iconName, title, detail) => h("li", null, h("span", { class: "point-icon" }, icon(iconName, 20)), h("div", null, h("strong", null, title), h("span", null, detail)));
   const finish = (request) => { app.setting("ready", true); app.render(); if (request) app.api.run(request); };
+  const download = () => { app.set({ job: { title: "Getting ready to download" }, jobError: "" }); app.api.install(); };
   const intro = () => [h("h1", null, "Tell Caret what to do, and it works in your apps"),
     h("ul", { class: "points" },
-      point("shieldCheck", "Private", "The AI runs on this PC. No account and no key."),
+      point("chip", "Runs on this PC", "The AI models work here, with no account and no key."),
       point("shield", "You stay in charge", "Caret asks before it sends, buys, deletes or installs anything."),
       point("stop", "Stop at any time", ["Press ", shortcut(state.settings.stop_keys), " from any app."]),
-      point("download", "One download", "The AI models are about 6 GB. After that, Caret goes online only for things you ask for or agree to.")),
+      point("download", "One download", "The AI models are about 6 GB."),
+      point("search", "Looks up names it doesn't know", ["Caret looks these up online with Parallel, which sees the name and your IP address. ",
+        h("label", { class: "check" }, h("input", { type: "checkbox", checked: state.settings.web_help !== "off", "data-key": "setup-web", onchange: (event) => app.setting("web_help", event.target.checked ? "parallel" : "off") }), "Allow this")])),
     jobNotice(app),
-    h("div", { class: "setup-actions" }, button(state.job ? "Downloading…" : state.jobError ? "Try again" : "Download and set up", { kind: "primary", onClick: () => app.api.install(), disabled: !!state.job, focusKey: "setup-next" }))];
+    h("div", { class: "setup-actions" }, button(state.jobError ? "Try again" : "Download and set up", { kind: "primary", onClick: download, focusKey: "setup-next" }))];
+  const defaults = () => [h("h1", null, "Your defaults"),
+    h("p", null, state.installed ? "Which apps should Caret use? You can change these later in Settings." : "Which apps should Caret use? You can choose while the models download, and change these later in Settings."),
+    h("div", { class: "panel" }, defaultRows(app)),
+    jobNotice(app),
+    h("div", { class: "setup-actions" }, button(Object.keys(state.settings.defaults).length ? "Continue" : "Skip", { kind: "primary", onClick: () => app.set({ chosen: true }), focusKey: "setup-next" }))];
+  const waiting = () => [h("h1", null, "Almost ready"), h("p", null, "Caret starts when the download finishes. You can close this window, and it carries on."), jobNotice(app)];
   const ready = () => [h("h1", null, "Caret is ready"),
     h("p", null, "Press this from any app to open it. Click it to choose another."),
     keyNotice(app),
@@ -261,5 +310,6 @@ function setupWindow(app) {
     h("p", null, state.card ? `It will use your ${state.card}, and the processor when the card is busy.` : "It will use your processor, so some decisions can take several seconds."),
     h("div", { class: "panel sample" }, icon("arrow"), h("span", null, state.suggestions[0])),
     h("div", { class: "setup-actions" }, button("Finish", { onClick: () => finish() }), button("Try this task", { kind: "primary", onClick: () => finish(state.suggestions[0]), focusKey: "setup-next" }))];
-  return h("main", { class: "setup" }, h("div", { class: "setup-top" }, logo(40)), h("div", { class: "setup-body" }, state.installed ? ready() : intro()));
+  const body = !state.installed && !state.job ? intro : !state.chosen ? defaults : state.installed ? ready : waiting;
+  return h("main", { class: "setup" }, h("div", { class: "setup-top" }, logo(40)), h("div", { class: "setup-body" }, body()));
 }

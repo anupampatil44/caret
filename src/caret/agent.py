@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Literal, NoReturn, Protocol
 
-from caret import actions, apps, hands, lookup, planner, screen
+from caret import actions, apps, hands, lookup, planner, screen, store
 from caret.picker import Choice, Model, choose
 from caret.screen import Control, Window
 
@@ -59,12 +59,12 @@ class CannotDo(Exception):
 class Confused(CannotDo):
     """Caret doesn't know what this means, so the user may get a question instead of an error.
 
-    `words` might help in a web search. `name` means they are something Caret can look up itself.
+    `words` might help in a web search. `name` means they are a name, which Caret can look up itself.
     """
 
     def __init__(self, message: str, words: str = "", name: bool = False):
         super().__init__(message)
-        self.words, self.name = words[: lookup.MOST_WORDS], name
+        self.words, self.name = words, name
 
 
 class Models(Protocol):
@@ -83,14 +83,18 @@ class Task:
     remember: Callable[[str, str], None]
     stop: threading.Event
     every_step: bool = False
-    web_help: bool = True
+    web_help: str = "off"  # or the service that looks up unknown names
+    ask_search: bool = False
+    doing: Callable[[str], None] = lambda text: None  # what is happening right now
 
     def __post_init__(self):
         self.undo: list[Callable[[], None]] = []
         self.allowed: set[str] = set()
         self.said: list[str] = []
         self.opening: tuple[str, set[int]] | None = None
-        self.in_app = self.typed = self.guess = self.asked = False
+        self.in_app = self.typed = self.guess = self.asked = self.from_web = False
+        self.original = " ".join(self.request.split())
+        self.lesson: tuple[str, str] | None = None  # something worth remembering, and the app it means
 
     def run(self) -> Result:
         try:
@@ -110,7 +114,9 @@ class Task:
                     left = steps[number + 1 :]
                     self.said.append("Make the change there." + (f" I stopped before: {'; '.join(left)}." if left else ""))
                     break
-            return Result("done", " ".join(self.said[-2:]), self.undo)
+            said = " ".join(self.said[-2:])
+            self._learn(said)
+            return Result("done", said, self.undo)
         except Stopped:
             return Result("stopped", "Stopped. Nothing more will happen.", self.undo)
         except Exception as error:
@@ -125,10 +131,15 @@ class Task:
         if self.asked:
             raise CannotDo(str(error)) from error
         self.asked, found = True, []
-        if error.words:
-            if not self.web_help:
-                raise CannotDo(str(error)) from error
-            found = self._look_up(error)
+        online = self.web_help in lookup.SERVICES
+        if error.words and not error.name:  # lost inside an app, where only the user can search for help
+            if online:
+                self._browser(error, error.words, str(error))
+            raise CannotDo(str(error)) from error
+        words = lookup.sendable(error.words, self.original) if online and error.name and not self._is_file(error.words) else ""
+        if words and not (found := self._look_up(error, words)):
+            self._browser(error, words, f"I couldn't find out what “{words}” is.")
+        self.from_web = bool(found)
         try:
             question, answers = planner.clarify(self.models.write(), self.request, apps.allowed_names(), found)
         except planner.ModelError:
@@ -140,48 +151,76 @@ class Task:
         here = [(self.request, f"It's something in {app_name(self.window)}")] if self.window and not error.words else []
         if not answers and not here:
             if browser:
-                self._browser(error, f"{lookup.SOURCE} didn't help with “{error.words}”.")
+                self._browser(error, words, f"I couldn't find out what “{words}” is.")
             raise CannotDo(str(error)) from error
-        facts = [("You said", self.request), *([("Looked up on", lookup.SOURCE)] if found else [])]
-        choice = self.ask(Ask(question or "What did you mean?", facts, [*((answer, answer[0].upper() + answer[1:]) for answer in answers), *here, *browser], "None of these"))
+        facts = [("You said", self.request), *([("Looked up", f"“{words}” with {lookup.SERVICES[self.web_help]}")] if found else [])]
+        choice = self.ask(Ask(good_question(question, words if found else ""), facts, [*((answer, answer[0].upper() + answer[1:]) for answer in answers), *here, *browser], "None of these"))
         self._check()
         if choice == "browser":
-            self._search_browser(error)
+            self._search_browser(error, words)
         if choice not in [*answers, *(value for value, _ in here)]:
             raise CannotDo("Nothing was done. Try saying it another way.")
+        if opening := _OPENING.fullmatch(choice):
+            self._explained(opening[1])
         return choice
 
-    def _look_up(self, error: Confused) -> list[str]:
-        """The words leave this PC, so show exactly what would be sent, and send it only if the user says so."""
-        if not (error.name and lookup.SOURCE):
-            self._browser(error, str(error))
-        choice = self.ask(Ask(str(error), [("Words to send", error.words)], [("look", f"Look up on {lookup.SOURCE}"), ("browser", "Search in my browser")]))
+    def _look_up(self, error: Confused, words: str) -> list[str]:
+        """Searches the web by itself. `words` is all that is sent, and Activity shows it."""
+        service = lookup.SERVICES[self.web_help]
+        if self.ask_search or self.every_step:
+            choice = self.ask(Ask(str(error), [("Words to send", words), ("Send to", service)], [("look", f"Look it up with {service}"), ("browser", "Search in my browser")]))
+            self._check()
+            if choice == "browser":
+                self._search_browser(error, words)
+            if choice != "look":
+                raise CannotDo(str(error)) from error
+        self.doing(f"Searching the web for “{words}”")
+        found = lookup.look_up(words, self.web_help, self.stop)
+        self._told(f"Searched the web for “{words}” with {service}", "Web", "\n".join(found) or "Nothing useful came back.")
         self._check()
-        if choice == "browser":
-            self._search_browser(error)
-        if choice != "look":
-            raise CannotDo(str(error)) from error
-        try:
-            found = lookup.tidy(lookup.look_up(error.words))
-        except lookup.LookupFailed as problem:
-            self._browser(error, str(problem))
-        self._told(f"Looked up “{error.words}” on {lookup.SOURCE}", "Web", "\n".join(found))
-        self._check()
-        if not found:
-            self._browser(error, f"{lookup.SOURCE} has nothing on “{error.words}”.")
         return found
 
-    def _browser(self, error: Confused, why: str) -> NoReturn:
-        choice = self.ask(Ask(why, [("Words to send", error.words)], [("browser", "Search in my browser")]))
+    def _is_file(self, name: str) -> bool:
+        try:
+            return bool(actions._find(name, list(actions.personal_folders().values()), seconds=1))
+        except actions.ActionError:  # too many files to be sure
+            return False
+
+    def _browser(self, error: Confused, words: str, why: str) -> NoReturn:
+        choice = self.ask(Ask(why, [("Words to send", words)], [("browser", "Search in my browser")]))
         self._check()
         if choice == "browser":
-            self._search_browser(error)
+            self._search_browser(error, words)
         raise CannotDo(str(error)) from error
 
-    def _search_browser(self, error: Confused) -> NoReturn:
-        actions.web_search(error.words).run()
-        self._told(f"Searched the web for “{error.words}”", "Browser", "")
+    def _search_browser(self, error: Confused, words: str) -> NoReturn:
+        actions.web_search(words).run()
+        self._told(f"Searched the web for “{words}”", "Browser", "")
         raise CannotDo("I didn't know how to do that, so I opened a web search for it.") from error
+
+    # Remembering ---------------------------------------------------------------
+
+    def _explained(self, name: str) -> None:
+        """The user picked what "my journal" means, so it may be worth remembering."""
+        mine, app = _PERSONAL.fullmatch(self.original), apps.resolve_app(name)
+        if mine and app and app.name.casefold() != mine[1].casefold():
+            called = mine[1].casefold()
+            self.lesson = apps.CALLED.get(called, called), app.name
+
+    def _learn(self, said: str) -> None:
+        """Offers to remember what the user just showed. Nothing is saved without a yes, or when the web helped."""
+        if self.lesson is None or self.from_web:
+            return
+        (what, app), settings = self.lesson, store.settings()
+        if [what, app] in settings["declined"]:
+            return
+        title = f"Always use {app} for websites?" if what == "browser" else f"Always open {app} for “{what}”?"
+        answer = self.ask(Ask(title, [("Done", said), ("Change it later", "Settings, Memory")], [("yes", "Always")]))
+        if answer == "yes":
+            section = "defaults" if what in apps.KINDS else "names"
+            store.save(section, {**settings[section], what: app})
+        elif not self.stop.is_set():  # Stop isn't an answer
+            store.save("declined", [*settings["declined"], [what, app]])
 
     # Steps -------------------------------------------------------------------
 
@@ -208,7 +247,20 @@ class Task:
         if not several and not all(self._can_do(step) for step in steps):
             return [self.request]  # the model made up a command, so don't trust the rest
         self.guess = not several and steps != [self.request]
-        return steps
+        return [self._usual(step) for step in steps]
+
+    def _usual(self, step: str) -> str:
+        """When the model chose the app, use the one the user prefers for that job.
+
+        Telling the model about preferences instead made it swap apps the user had named (benchmarks/steps.py).
+        """
+        opening = _OPENING.fullmatch(step)
+        app = apps.resolve_app(opening[1]) if opening else None
+        if app is None or set(re.findall(r"\w{4,}", app.name.casefold())) & set(re.findall(r"\w+", self.request.casefold())):
+            return step
+        kind = next((kind for kind, (_, _, fits) in apps.KINDS.items() if fits.fullmatch(app.name)), None)
+        mine = apps.usual(kind) if kind else None
+        return f"open {mine.name}" if mine else step
 
     def _can_do(self, step: str) -> bool:
         try:
@@ -242,6 +294,10 @@ class Task:
         if done.undo:
             self.undo.insert(0, done.undo)
         self._told(done.message, job.opens or "Files", job.detail)
+        if job.browser and re.search(rf"\b{job.browser}\b", self.original, re.IGNORECASE):  # the user's own word, not the model's
+            app, usual = apps.resolve_app(job.browser), apps.usual("browser")
+            if app and app != usual:
+                self.lesson = "browser", app.name
         return job.finishes
 
     def _built_in(self, step: str) -> actions.Plan | None:
@@ -258,6 +314,7 @@ class Task:
             self._check()
             if choice not in job.options:
                 raise Stopped
+            self._explained(choice)
             step = re.sub(re.escape(job.name), lambda _: f'"{choice}"', step, count=1, flags=re.IGNORECASE)
         else:
             raise CannotDo("There are too many items with that name. Say which folder it's in.")
@@ -531,8 +588,16 @@ class Task:
 
 
 _OPENING = re.compile(r"(?:open|launch|start|run|fire up|pull up|bring up)(?: up)? (?:the |my )?([\w .+-]+?)(?: app)?", re.IGNORECASE)
+_PERSONAL = re.compile(r"(?:open|launch|start|run|fire up|pull up|bring up|show me|go to) my ([\w .+-]+?)(?: app)?[.!?]*", re.IGNORECASE)
 _ON_SCREEN = re.compile(r"\b(?:(?:this|that|these|those)(?! (?:week|month|year|morning|afternoon|evening|weekend|pc|computer|laptop)\b)|here|(?:go )?back|next|previous|button|tab|menu|link|scroll)\b|zoom (?:in|out)", re.IGNORECASE)
 _CLICK = re.compile(r"(?:click|tap|select|choose|press) ", re.IGNORECASE)
+
+
+def good_question(question: str, words: str) -> str:
+    """A question about the name that was looked up, even if the web made the model ask about something else."""
+    if words and words.casefold() not in question.casefold():
+        return f"What did you mean by “{words}”?"
+    return question or "What did you mean?"
 
 
 def good_answers(request: str, answers: list[str], found: list[str]) -> list[str]:

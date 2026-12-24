@@ -30,3 +30,12 @@ def test_a_refused_shortcut_keeps_the_one_that_worked(monkeypatch, tmp_path):
         assert pushed["keyRefused"] and store.settings()["open_keys"] == "ctrl+alt+shift+f11"
     api.save_setting("open_keys", "ctrl+alt+shift+f10")
     assert not pushed["keyRefused"] and store.settings()["open_keys"] == "ctrl+alt+shift+f10"
+
+
+def test_forget_clears_everything_remembered_and_nothing_else(monkeypatch):
+    for key, value in {"defaults": {"browser": "Firefox"}, "names": {"journal": "Paint"}, "declined": [["browser", "Microsoft Edge"]], "theme": "dark"}.items():
+        store.save(key, value)
+    api = Api()
+    monkeypatch.setattr(api, "_push", lambda **changes: None)
+    api.forget()
+    assert store.settings() == {**store.DEFAULTS, "theme": "dark"}

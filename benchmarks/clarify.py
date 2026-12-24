@@ -1,6 +1,6 @@
 """How good Caret's question is when it doesn't understand a request. Nothing is opened or clicked.
 
-    python benchmarks/clarify.py [--processor] [--show] [model.gguf ...]
+    python benchmarks/clarify.py [--live] [--processor] [--show] [model.gguf ...]
 
 useful = one of the answers offered is what was meant, none = no answer passed the checks, so Caret says it doesn't know,
 unhelpful = it asked, but the right answer wasn't there.
@@ -9,6 +9,7 @@ unhelpful = it asked, but the right answer wasn't there.
 import argparse
 import re
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -16,8 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from vague import APPS  # noqa: E402
 
-from caret import apps, planner  # noqa: E402
-from caret.agent import good_answers  # noqa: E402
+from caret import apps, lookup, planner, store  # noqa: E402
+from caret.agent import good_answers, good_question  # noqa: E402
 from caret.models import FOLDER, PLANNER  # noqa: E402
 from caret.runtime import LocalModel, ModelError  # noqa: E402
 
@@ -64,10 +65,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("models", nargs="*", default=[PLANNER.file], help="files in Caret's models folder")
     parser.add_argument("--processor", action="store_true", help="don't use the graphics card")
+    parser.add_argument("--live", action="store_true", help="search with Parallel instead of the made-up results. Sends the ten names below")
     parser.add_argument("--show", action="store_true", help="print every question")
     options = parser.parse_args()
     installed = tuple(apps.App(name, name) for name in APPS)
     apps.load_apps = lambda: installed
+    apps.windows_default = lambda kind: None
+    store.SETTINGS = Path("no saved settings")
+    if options.live:
+        for words in FOUND:
+            FOUND[words] = lookup.look_up(words, "parallel", threading.Event())
+            print(f"  {words}: {[line[:90] for line in FOUND[words]]}", flush=True)
+            time.sleep(3)
     for name in options.models:
         useful, none, times = 0, 0, []
         with LocalModel(FOLDER / name, device=None if options.processor else "auto") as model:
@@ -76,7 +85,7 @@ if __name__ == "__main__":
                 try:
                     found = FOUND[words] if words else []
                     question, answers = planner.clarify(model, request, APPS, found) if found or not words else ("", [])
-                    answers = good_answers(request, answers, found)
+                    question, answers = good_question(question, words if found else ""), good_answers(request, answers, found)
                 except ModelError as error:
                     question, answers = str(error), []
                 times.append(time.perf_counter() - started)

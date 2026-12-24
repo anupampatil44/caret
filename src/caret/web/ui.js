@@ -66,8 +66,15 @@ function iconButton(name, label, onClick, extra = {}) {
   return h("button", { type: "button", class: "icon-btn", "aria-label": label, title: label, onclick: onClick, ...extra }, icon(name));
 }
 
-function privateBadge() {
-  return h("span", { class: "badge", title: "The AI runs on this PC. Nothing goes to an AI service." }, icon("shieldCheck", 14), "Private");
+const SERVICES = { parallel: "Parallel", google: "Google" };
+
+function onlineNote(app) {
+  const service = SERVICES[app.state.settings.web_help];
+  return service ? `Looks up names it doesn't know with ${service}` : "Web help is off";
+}
+
+function localBadge(app) {
+  return h("span", { class: "badge", title: `The AI models run on this PC. ${onlineNote(app)}.` }, icon("chip", 14), "Local AI");
 }
 
 const STATUS = {

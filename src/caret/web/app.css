@@ -240,6 +240,8 @@ progress { display: block; width: 100%; height: 6px; accent-color: var(--accent)
 .points li { display: flex; gap: 14px; }
 .points strong, .points div span { display: block; }
 .points div span { color: var(--muted); }
+.points .check { display: inline-flex; align-items: center; gap: 6px; margin-left: 4px; white-space: nowrap; }
+.row-control select { max-width: 260px; }
 .point-icon { color: var(--accent); }
 .big-keys { display: flex; gap: 8px; }
 .big-keys kbd { min-width: 54px; padding: 8px 14px; font-size: 16px; line-height: 24px; color: var(--text); background: var(--surface); border-color: var(--line-strong); }

@@ -6,12 +6,6 @@ from caret import runtime, store
 from caret.runtime import PROCESSOR, LocalModel, ModelError
 
 
-@pytest.fixture(autouse=True)
-def own_folder(tmp_path, monkeypatch):
-    monkeypatch.setattr(store, "SETTINGS", tmp_path / "settings.json")
-    monkeypatch.setattr(store, "HISTORY", tmp_path / "history.jsonl")
-
-
 def test_settings_survive_damage():
     assert store.settings() == store.DEFAULTS
     store.save("theme", "dark")

@@ -3,7 +3,7 @@ import subprocess
 
 import pytest
 
-from caret import actions, apps
+from caret import actions, apps, store
 from caret.actions import ActionError, Plan, Question, plan
 
 
@@ -181,6 +181,7 @@ def test_unsure_guesses_about_settings_need_a_yes(sure, asks):
 
 @pytest.fixture
 def few_apps(monkeypatch):
+    monkeypatch.setattr(apps, "windows_default", lambda kind: apps.App("Outlook", "Outlook") if kind == "email" else None)
     names = ("Calculator", "Clock", "Google Chrome", "Microsoft News", "Notepad", "Outlook", "Paint", "Photos")
     monkeypatch.setattr(apps, "load_apps", lambda: tuple(apps.App(name, name) for name in names))
 
@@ -206,3 +207,41 @@ def test_misspelt_names_are_suggested_not_opened(folders, few_apps):
 
 def test_a_bare_name_inside_a_bigger_request_is_not_a_command(folders, few_apps):
     assert plan("photos", folders).summary == "Open Photos" and plan("photos", folders, part=True) is None
+
+
+@pytest.fixture
+def started(monkeypatch):
+    """What was started, on a PC with two browsers where Windows prefers Edge."""
+    monkeypatch.setattr(apps, "load_apps", lambda: (apps.App("Google Chrome", "Chrome"), apps.App("Microsoft Edge", "MSEdge")))
+    monkeypatch.setattr(apps, "windows_default", lambda kind: apps.App("Microsoft Edge", "MSEdge") if kind == "browser" else None)
+    calls = []
+    monkeypatch.setattr(actions.os, "startfile", lambda target, arguments="": calls.append((target, arguments)))
+    return calls
+
+
+def test_the_browser_follows_windows_until_the_user_chooses(started):
+    for _ in range(2):
+        plan("open my browser", {}).run()
+        plan("open youtube", {}).run()
+        plan("look up how tall everest is", {}).run()
+        store.save("defaults", {"browser": "Google Chrome"})
+    search = "https://google.com/search?udm=50&q=how+tall+everest+is"
+    assert started == [("MSEdge", ""), ("https://youtube.com", ""), (search, ""), ("Chrome", ""), ("chrome.exe", "https://youtube.com"), ("chrome.exe", search)]
+
+
+def test_an_uninstalled_choice_falls_back_and_says_so(started):
+    store.save("defaults", {"browser": "Brave"})
+    for request in ("open youtube", "open my browser"):
+        assert "Brave isn't installed any more" in plan(request, {}).run().message
+    assert started == [("https://youtube.com", ""), ("MSEdge", "")]
+
+
+def test_only_installed_apps_are_offered(started):
+    offered = {choice["kind"]: (choice["windows"], choice["apps"]) for choice in apps.choices()}
+    assert offered == {"browser": ("Microsoft Edge", ["Google Chrome", "Microsoft Edge"]), "email": ("", []), "music": ("", []), "notes": ("", [])}
+
+
+def test_damaged_preferences_are_ignored(started):
+    store.save("defaults", {"browser": 5})
+    store.save("names", {"browser": ["x"]})
+    assert plan("open youtube", {}).run()

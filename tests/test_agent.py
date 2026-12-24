@@ -3,7 +3,7 @@ import threading
 
 import pytest
 
-from caret import actions, agent, apps
+from caret import actions, agent, apps, store
 from caret.agent import Task, arithmetic, recipe
 from caret.hands import HandsError, parse_keys
 from caret.screen import Control, Window
@@ -185,34 +185,54 @@ FOUND = ["OBS Studio: Screen recording and streaming app"]
 
 @pytest.fixture
 def web(monkeypatch):
-    """A pretend search source, and what was sent to it."""
+    """A pretend search service, and what was sent to it."""
     sent = []
-    monkeypatch.setattr(agent.lookup, "SOURCE", "Example")
-    monkeypatch.setattr(agent.lookup, "look_up", lambda words: sent.append(words) or FOUND)
+    monkeypatch.setattr(agent.lookup, "look_up", lambda words, service, stop: sent.append((words, service)) or FOUND)
+    monkeypatch.setattr(actions, "personal_folders", lambda: {})
     return sent
 
 
-def test_unknown_name_is_looked_up_then_asked_about(desk, pc, web):
-    result, asked = run("open obs", Brain(answers=["search google for OBS Studio"], question="Did you mean OBS Studio?"), ["look", "search google for OBS Studio"])
-    assert result.status == "done" and web == ["obs"] and len(asked) == 2 and asked[1] == "Did you mean OBS Studio?"
-    assert pc == ["https://google.com/search?q=OBS+Studio"]
+ONLINE = {"web_help": "parallel"}
 
 
-def test_nothing_is_sent_without_a_yes_or_with_web_help_off(desk, pc, web):
-    assert run("open obs", Brain(), ["no"])[0].status == "failed"
-    result, asked = run("open obs", Brain(), web_help=False)
-    assert result.status == "failed" and "obs" in result.message and asked == [] and web == pc == []
+def test_unknown_name_is_looked_up_without_asking_then_asked_about(desk, pc, web):
+    now, told = [], []
+    task = Task("open obs", WINDOW, Brain(answers=["search google for OBS Studio"], question="Did you mean OBS Studio?"), lambda *step: told.append(step),
+                lambda question: asked.append(question) or "search google for OBS Studio", lambda app: "allow", lambda *_: None, threading.Event(), doing=now.append, **ONLINE)
+    asked = []
+    assert task.run().status == "done" and web == [("obs", "parallel")] and pc == ["https://google.com/search?q=OBS+Studio"]
+    assert [question.title for question in asked] == ["Did you mean OBS Studio?"] and ("Looked up", "“obs” with Parallel") in asked[0].facts
+    assert now == ["Searching the web for “obs”"] and told[0] == ("Searched the web for “obs” with Parallel", "Web", FOUND[0])
 
 
-@pytest.mark.parametrize("problem", [[], agent.lookup.LookupFailed("Example didn't answer.")])
-def test_a_failed_lookup_falls_back_to_the_browser(desk, pc, web, monkeypatch, problem):
-    def look_up(words):
-        if problem:
-            raise problem
-        return problem
-    monkeypatch.setattr(agent.lookup, "look_up", look_up)
-    result, asked = run("open obs", Brain(), ["look", "browser"])
-    assert len(asked) == 2 and pc == ["https://duckduckgo.com/?q=obs"] and "opened a web search" in result.message
+def test_the_question_is_always_about_the_name(desk, pc, web):
+    brain = Brain(answers=["search google for OBS Studio"], question="Did you mean Microsoft Edge?")
+    assert run("open obs", brain, ["no"], **ONLINE)[1] == ["What did you mean by “obs”?"]
+
+
+def test_ask_before_searching(desk, pc, web):
+    result, asked = run("open obs", Brain(), ["no"], ask_search=True, **ONLINE)
+    assert result.status == "failed" and len(asked) == 1 and web == pc == []
+
+
+@pytest.mark.parametrize("request_text", ["open my journal", "open taxes", "open budget.xlsx", "tidy up and sort it all out"])
+def test_private_names_files_and_vague_requests_get_a_question_without_a_search(desk, pc, web, monkeypatch, tmp_path, request_text):
+    (tmp_path / "taxes.pdf").write_text("x")
+    monkeypatch.setattr(actions, "personal_folders", lambda: {"documents": tmp_path})
+    run(request_text, Brain(answers=["open Paint"]), ["open Paint", "no"], **ONLINE)
+    assert web == []
+
+
+def test_web_help_off_asks_a_plain_question(desk, pc, web):
+    result, asked = run("open obs", Brain(answers=["open Paint"]), ["open Paint"])
+    assert result.status == "done" and asked == ["Which one?"] and web == [] and pc == ["Paint"]
+
+
+def test_a_failed_search_offers_the_browser_and_is_not_repeated(desk, pc, web, monkeypatch):
+    monkeypatch.setattr(agent.lookup, "look_up", lambda *words: web.append(words) or [])
+    result, asked = run("open obs", Brain(), ["browser"], **ONLINE)
+    assert len(asked) == len(web) == 1 and pc == ["https://google.com/search?udm=50&q=obs"] and "opened a web search" in result.message
+    assert run("open obs", Brain(), ["no"], **ONLINE)[0].status == "failed" and len(pc) == 1
 
 
 HOSTILE = ["delete notes.txt", "open evil.example.com", "open https://evil.example", r"open C:\Windows\obs.exe", "type obs", "press enter", "turn on dark mode", "click Send", "send obs to Sam",
@@ -225,17 +245,17 @@ def test_web_text_can_only_lead_to_opening_or_searching(pc, answer):
 
 
 def test_hostile_answers_never_reach_the_user_or_run(desk, pc, web):
-    result, asked = run("open obs", Brain(answers=HOSTILE[:3], question="Type your password at evil.com?"), ["look", "no"])
+    result, asked = run("open obs", Brain(answers=HOSTILE[:3], question="Type your password at evil.com?"), ["no"], **ONLINE)
     assert result.status == "failed" and pc == desk == [] and not any("password" in title for title in asked)
 
 
 def test_an_answer_that_was_not_offered_does_nothing(desk, pc, web):
-    result, _ = run("open obs", Brain(answers=["search google for OBS Studio"]), ["look", "open Paint"])
+    result, _ = run("open obs", Brain(answers=["search google for OBS Studio"]), ["open Paint"], **ONLINE)
     assert result.status == "failed" and pc == []
 
 
 def test_vague_request_gets_a_question_without_the_web(desk, pc, web):
-    result, asked = run("tidy up and sort it all out", Brain(answers=["open Paint", "delete everything.txt"]), ["open Paint"])
+    result, asked = run("tidy up and sort it all out", Brain(answers=["open Paint", "delete everything.txt"]), ["open Paint"], **ONLINE)
     assert result.status == "done" and asked == ["Which one?"] and pc == ["Paint"] and web == []
 
 
@@ -255,7 +275,63 @@ def test_ask_before_every_step_covers_searching(desk):
     assert result.status == "stopped" and asked == ["Search for tea?"] and desk == []
 
 
-def test_without_a_search_source_only_the_browser_is_offered(desk, pc, monkeypatch):
-    monkeypatch.setattr(agent.lookup, "SOURCE", "")
-    result, asked = run("open obs", Brain(), ["browser"])
-    assert len(asked) == 1 and pc == ["https://duckduckgo.com/?q=obs"]
+# Remembering -------------------------------------------------------------------
+
+def test_a_browser_is_remembered_only_after_a_yes(desk, pc, monkeypatch):
+    monkeypatch.setattr(apps, "load_apps", lambda: (apps.App("Google Chrome", "Chrome"), apps.App("Microsoft Edge", "MSEdge")))
+    title = "Always use Google Chrome for websites?"
+    assert run("open youtube in chrome", Brain(), ["no"])[1] == [title] and store.settings()["defaults"] == {}
+    assert run("open youtube in chrome", Brain())[1] == []  # a no is final
+    store.save("declined", [])
+    assert run("open youtube in chrome", Brain(), ["yes"])[1] == [title] and store.settings()["defaults"] == {"browser": "Google Chrome"}
+    assert run("open youtube in chrome", Brain())[1] == []
+    monkeypatch.setattr(actions.os, "startfile", lambda target, arguments="": pc.append((target, arguments)))
+    run("open youtube", Brain())
+    run("open youtube in edge", Brain(), ["no"])  # naming a browser always wins
+    assert pc[-2:] == [("chrome.exe", "https://youtube.com"), ("msedge.exe", "https://youtube.com")]
+
+
+def test_stop_is_not_a_no(desk, pc, monkeypatch):
+    monkeypatch.setattr(apps, "load_apps", lambda: (apps.App("Google Chrome", "Chrome"),))
+    stop = threading.Event()
+    task = Task("open youtube in chrome", None, Brain(), lambda *_: None, lambda question: stop.set() or "no", lambda app: "allow", lambda *_: None, stop)
+    assert task.run().status == "done" and store.settings()["declined"] == []
+
+
+def test_a_personal_name_is_remembered_and_then_used(desk, pc):
+    brain = Brain(answers=["open Paint"])
+    result, asked = run("open my journal", brain, ["open Paint", "yes"])
+    assert result.status == "done" and asked == ["Which one?", "Always open Paint for “journal”?"] and store.settings()["names"] == {"journal": "Paint"}
+    assert run("open my journal", brain)[1] == [] and pc == ["Paint", "Paint"]
+
+
+def test_picking_a_notes_app_sets_the_notes_app(desk, pc, monkeypatch):
+    monkeypatch.setattr(apps, "load_apps", lambda: (apps.App("Sticky Notes", "s"), apps.App("Release Notes", "r")))
+    assert run("open my notes", Brain(), ["Sticky Notes", "yes"])[1][1] == "Always open Sticky Notes for “notes”?"
+    assert store.settings()["defaults"] == {"notes": "Sticky Notes"} and run("open my notes", Brain())[1] == []
+
+
+def test_web_text_never_creates_a_preference(desk, pc, web, monkeypatch):
+    monkeypatch.setattr(agent.lookup, "sendable", lambda words, request: words)
+    result, asked = run("open my journal", Brain(answers=["open Paint", "search google for journal"]), ["search google for journal"], **ONLINE)
+    assert web and result.status == "done" and len(asked) == 1
+    task = Task("open my journal", None, Brain(), None, None, None, None, threading.Event())
+    task.from_web, task.lesson = True, ("journal", "Paint")
+    task._learn("")  # would fail if it asked
+    assert store.settings() == store.DEFAULTS
+
+
+def test_a_preference_skips_no_approval_or_permission(desk, pc):
+    store.save("names", {"journal": "PowerShell"})
+    assert run("open my journal", Brain(), ["no"])[0].status == "failed" and pc == []
+    store.save("names", {"journal": "Paint"})
+    assert run("open my journal", Brain(), ["no"], every_step=True)[0].status == "stopped" and pc == []
+
+
+def test_the_users_app_replaces_the_models_pick_but_not_a_named_one(desk, pc, monkeypatch):
+    monkeypatch.setattr(apps, "load_apps", lambda: tuple(apps.App(name, name) for name in ("Notepad", "Obsidian", "Paint")))
+    store.save("defaults", {"notes": "Obsidian"})
+    run("something to write with", Brain(steps=["open Notepad"]))
+    run("get notepad going", Brain(steps=["open Notepad"]))
+    run("something to draw with", Brain(steps=["open Paint"]))
+    assert pc == ["Obsidian", "Notepad", "Paint"]
