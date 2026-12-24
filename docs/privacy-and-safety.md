@@ -42,6 +42,7 @@ Caret has no telemetry, no account and no server of its own. Your screen content
 | --- | --- | --- |
 | First run | A download request | GitHub and Hugging Face |
 | You look up or download another model | The model's name | Hugging Face |
+| You add a Hugging Face token, or use a model with terms to accept | Your token, and the model's name | Hugging Face |
 | You name something Caret doesn't know | That name, without asking first | Parallel, or Google if you chose it. Nothing if web help is off |
 | You ask for a website or a search | The address or search words | That site, in your browser |
 | You click **Search in my browser** | The words Caret showed you | Google, in your browser |
@@ -84,9 +85,17 @@ These rules look at how the words are written. **A private name that looks like 
 
 They run in a separate process on your PC, reachable only from your PC and protected by a new random key each time. Windows closes it if Caret crashes. Downloads are fixed to one exact version and checked by fingerprint, and Caret never runs code from a model's repository.
 
+### Your Hugging Face token
+
+You only need one for models whose maker asks you to accept terms. Without one, Caret looks up and downloads models without saying who you are.
+
+- **Where it's kept:** Windows Credential Manager, under `Caret/huggingface`. It isn't in Caret's settings, history, exports or log. Other programs running under your Windows account can read it there, as with any saved Windows credential.
+- **Where it goes:** only to `huggingface.co`, over a secure connection, and only for models with terms. Files come from other servers, which don't get the token.
+- **How to remove it:** **Models > Hugging Face > Remove**. Uninstalling Caret removes it too if you choose to delete your data.
+
 ## What is stored, and where
 
-Everything is in `%LOCALAPPDATA%\Caret`. Paste that into File Explorer's address bar to see it.
+Everything except a [Hugging Face token](#your-hugging-face-token) is in `%LOCALAPPDATA%\Caret`. Paste that into File Explorer's address bar to see it.
 
 | Item | What's in it |
 | --- | --- |

@@ -91,6 +91,7 @@ If you say `open youtube in edge` and Edge isn't your usual browser, Caret offer
 | `screen.py` | Reads windows and controls. It never clicks |
 | `hands.py` | Clicks and types |
 | `models.py` | Finds, downloads and checks models |
+| `account.py` | Keeps the Hugging Face token, for models with terms to accept |
 | `runtime.py` | Runs the models on the graphics card or processor |
 | `store.py` | Settings, permissions, preferences and history |
 

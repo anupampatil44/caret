@@ -168,7 +168,7 @@ There is no telemetry. Your screen contents, files and full requests are never s
 | When | What is sent | Where |
 | --- | --- | --- |
 | First run | A download request | GitHub and Hugging Face |
-| You look up or download another model | The model's name | Hugging Face |
+| You look up or download another model | The model's name, and your token if you added one and the model has terms to accept | Hugging Face |
 | **You name something Caret doesn't know** | **That name, without asking first** | **Parallel, or Google if you chose it. Nothing if web help is off** |
 | You ask for a website or a search | The address or search words | That site, in your browser |
 | You click **Search in my browser** | The words it showed you | Google, in your browser |
