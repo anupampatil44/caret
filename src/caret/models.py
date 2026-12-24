@@ -22,6 +22,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from caret import account
 from caret.picker import CLEAR, NEXT, PRESENT
 from caret.planner import split
 from caret.runtime import BUILD, HOME, SERVER, LocalModel, ModelError, fits
@@ -92,13 +93,19 @@ class Preview:
     updated: str
     problem: str  # why it can't do this job, or nothing
     advice: str  # why it may not be a good choice, or nothing
+    gate: str = ""  # for a model with terms to accept: one of account.SAY
+    by_hand: bool = False  # its maker may approve each person
 
 
 def preview(text: str, job: str) -> Preview:
     """Looks a model up. Takes a link, `owner/name` or `owner/name:Q4_K_M`."""
     repo, wanted = parse(text)
     info = _look_up(repo)
-    sources, facts, tags = _files(info, repo, wanted), info.get("gguf") or {}, set(info.get("tags", []))
+    try:
+        sources = _files(info, repo, wanted)
+    except ModelError as error:
+        raise NoFile(str(error), None if wanted else _converted(info["id"])) from error
+    facts, tags = info.get("gguf") or {}, set(info.get("tags", []))
     chat, decides = str(facts.get("chat_template") or ""), bool({"system-one", "decision-model"} & tags)
     problem = advice = ""
     if job == "decide" and not decides:
@@ -112,7 +119,33 @@ def preview(text: str, job: str) -> Preview:
         advice = "This model is made for choosing, not for writing steps."
     made_from = next((tag.split(":")[-1] for tag in info.get("tags", []) if tag.startswith("base_model:")), "")
     return Preview(sources, str(info.get("author") or repo.split("/")[0]), made_from, int(facts.get("total") or 0), int(info.get("downloads") or 0),
-                   int(info.get("likes") or 0), str(info.get("lastModified") or "")[:10], problem, advice)
+                   int(info.get("likes") or 0), str(info.get("lastModified") or "")[:10], problem, advice,
+                   account.access(info["id"]) if info.get("gated") and not problem else "", info.get("gated") == "manual")
+
+
+class NoFile(ModelError):
+    """There is nothing here Caret can run. `other` is someone's .gguf version of the same model, if there is one."""
+
+    def __init__(self, message: str, other: dict | None):
+        super().__init__(message)
+        self.other = other
+
+
+def _converted(repo: str) -> dict | None:
+    """The most downloaded .gguf version that names this model as its original. That is its publisher's word, not a check."""
+    query = urllib.parse.urlencode({"filter": f"base_model:quantized:{repo},gguf", "sort": "downloads", "direction": -1, "limit": 3})
+    try:
+        with urllib.request.urlopen(f"{SITE}/api/models?{query}", timeout=30) as reply:
+            listed = json.load(reply)
+        for item in listed:
+            try:
+                _files(_look_up(item["id"]), item["id"], "")
+            except ModelError:
+                continue
+            return {"name": item["id"], "maker": item["id"].split("/")[0], "downloads": int(item.get("downloads") or 0), "madeFrom": repo}
+    except (OSError, ValueError, KeyError, TypeError):  # only a suggestion
+        pass
+    return None
 
 
 def room(source: Source) -> str:
@@ -126,12 +159,10 @@ def _look_up(repo: str) -> dict:
             info = json.load(reply)
     except urllib.error.HTTPError as error:
         if error.code in (401, 403, 404):
-            raise ModelError(f"Hugging Face has no public model called {repo}.") from error
-        raise ModelError("Hugging Face isn't answering right now.") from error
+            raise ModelError(f"Hugging Face has no public model called {repo}. Check the name. Caret can't use private models.") from error
+        raise ModelError(account.BUSY) from error
     except (OSError, ValueError) as error:
-        raise ModelError("Couldn't reach Hugging Face. Check your internet connection.") from error
-    if info.get("gated"):
-        raise ModelError(f"{repo} asks you to accept its terms on Hugging Face first. Caret can't download it.")
+        raise ModelError(account.OFFLINE) from error
     return info
 
 
@@ -172,10 +203,19 @@ def download(source: Source, progress: Callable[[int, int], None] = lambda done,
     if source.size > _memory():
         raise ModelError("That model is bigger than this PC's memory. Pick a smaller one.")
     address = f"{SITE}/{source.repo}/resolve/{source.revision}/{urllib.parse.quote(source.file)}"
-    return _fetch(address, source.path, source.size, source.sha256, progress)
+    try:
+        return _fetch(address, source.path, source.size, source.sha256, progress)
+    except Gated:  # only now is the token needed
+        if (gate := account.access(source.repo)) == "ready":
+            return _fetch(address, source.path, source.size, source.sha256, progress, account.token())
+        raise ModelError(account.SAY[gate]) from None
 
 
-def _fetch(address: str, target: Path, size: int, sha256: str, progress: Callable[[int, int], None]) -> Path:
+class Gated(ModelError):
+    """Hugging Face wants to know who is asking before it hands over this file."""
+
+
+def _fetch(address: str, target: Path, size: int, sha256: str, progress: Callable[[int, int], None], secret: str = "") -> Path:
     if target.is_file() and target.stat().st_size == size and fingerprint(target) == sha256:
         return target
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -187,8 +227,9 @@ def _fetch(address: str, target: Path, size: int, sha256: str, progress: Callabl
     if shutil.disk_usage(target.parent).free < size - have + 1_000_000_000:
         raise ModelError("There isn't enough free disk space for that model.")
     if have < size:
+        request = urllib.request.Request(address, headers={"Range": f"bytes={have}-"} if have else {})
         try:
-            with urllib.request.urlopen(urllib.request.Request(address, headers={"Range": f"bytes={have}-"} if have else {}), timeout=60) as reply:
+            with urllib.request.urlopen(account.sign(request, secret) if secret else request, timeout=60) as reply:
                 if have and reply.status != 206:
                     have = 0
                 with open(part, "ab" if have else "wb") as file:
@@ -199,6 +240,8 @@ def _fetch(address: str, target: Path, size: int, sha256: str, progress: Callabl
                         file.write(block)
                         progress(have, size)
         except OSError as error:
+            if isinstance(error, urllib.error.HTTPError) and error.headers.get("X-Error-Code") == "GatedRepo":
+                raise Gated("Hugging Face hasn't given your account access to this model.") from error
             raise ModelError("The download stopped. Try again and it will carry on from here.") from error
     if have != size:
         raise ModelError("The download stopped early. Try again and it will carry on from here.")
