@@ -64,6 +64,7 @@ Probably not very actively. I vibe-coded it for fun, as a proof of concept, and 
 - Reads the names of buttons and fields the way a screen reader does. It doesn't take screenshots.
 - Asks before it deletes, sends, buys, installs or signs in, unless you turn that off.
 - Asks what you meant when it isn't sure. Pick an answer or type your own, and it offers to remember it.
+- Looks up names it doesn't know. It sends only the name to a web search, and the model on your PC reads the results. [How that works](#when-it-doesnt-know-a-name).
 - Keeps its memory as plain text. Write how you like things opened, one note per line. Notes can't skip an approval.
 - Skips the AI when it can. Renaming a file doesn't need a neural network.
 
@@ -159,6 +160,19 @@ flowchart TD
 ```
 
 [Follow one request from start to finish](docs/how-it-works.md), with the code behind each part.
+
+### When it doesn't know a name
+
+Small models don't know every app, and they'd rather guess than admit it. So Caret looks the name up. Say you type `open davinci` and nothing on your PC is called that:
+
+1. **Python decides what may be sent.** Only the name, `davinci`, not your whole request. Anything that looks like a file, an address or a long number stays on your PC.
+2. **It searches once,** with [Parallel](https://parallel.ai), which needs no key or account. You can use Google instead, which Caret reads in a hidden window.
+3. **The language model on your PC reads the results** and turns them into a question, with up to three answers to pick from.
+4. **You choose,** or type what you meant. Nothing opens until you do.
+
+Web pages can say anything, so the results are never treated as instructions. An answer based on them can only open something or search for it. It can't delete, send or type.
+
+This is the one part of Caret that goes online by itself. It's on by default, and you can turn it off or make it ask first. [Exactly what gets sent](#what-leaves-your-pc).
 
 ## You stay in control
 

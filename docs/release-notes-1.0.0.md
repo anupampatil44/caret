@@ -23,6 +23,7 @@ To check your download, run `Get-FileHash Caret-Setup-1.0.0.exe` in PowerShell a
 - **Click and type in other apps,** without taking pictures of your screen.
 - **Do several steps from one request,** such as `open Notepad, write buy milk and save it as shopping`.
 - **Ask what you meant** when it isn't sure. Pick an answer, or type your own.
+- **Look up names it doesn't know.** Only the name goes to a web search, and the model on your PC reads the results.
 - **Remember how you like things opened,** from plain notes you write yourself or agree to.
 - **Use other models** from Hugging Face, including ones that ask you to accept terms first.
 
