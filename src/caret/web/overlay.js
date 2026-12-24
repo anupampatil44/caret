@@ -53,7 +53,7 @@ function commandBar(app) {
   draw();
   queueMicrotask(() => input.focus());
   return h("main", { class: "surface bar" },
-    h("div", { class: "bar-top" }, logo(28), input, localBadge(app)), list,
+    h("div", { class: "bar-top" }, logo(28), input, superBadge(app), localBadge(app)), list,
     h("div", { class: "bar-footer" }, h("span", null, `${onlineNote(app)}.`), h("span", { class: "bar-keys" }, h("kbd", null, "Esc"), "to close")));
 }
 
@@ -83,10 +83,16 @@ function runningPill(app) {
       h("div", { class: "pill-actions" }, working && clock, expand,
         working ? button("Stop", { kind: "stop", iconName: "stop", onClick: () => app.api.stop(), focusKey: "pill-stop", disabled: state.stopping })
           : iconButton("close", "Close", () => app.api.dismiss()))),
+    superStrip(app),
     !working && h("div", { class: "pill-choice" },
       current.undo && button("Undo", { onClick: () => app.api.undo() }),
       button("Details", { onClick: () => app.api.open_run(current.id) })),
     state.expanded && h("div", { class: "pill-more" }, steps));
+}
+
+function superStrip(app) {
+  return app.state.settings.super_user && h("div", { class: "pill-super" }, superBadge(app), h("span", null, "Acts without asking first"),
+    h("button", { type: "button", class: "link", onclick: () => app.api.set_super_user(false), "data-key": "super-off" }, "Turn off"));
 }
 
 function askCard(app, clock) {
@@ -96,6 +102,7 @@ function askCard(app, clock) {
   return h("main", { class: "surface pill", role: "alertdialog", "aria-labelledby": "ask-title", "aria-describedby": "ask-facts" },
     h("div", { class: "pill-top" }, h("span", { class: "mark mark-ask" }, icon("shield", 16)),
       h("div", { class: "pill-text" }, h("div", { class: "pill-title", id: "ask-title" }, title), h("div", { class: "pill-detail" }, "Caret waits until you choose.")), clock),
+    superStrip(app),
     facts.length > 0 && h("dl", { class: "facts", id: "ask-facts" }, facts.map(([name, value]) => [h("dt", null, name), h("dd", null, value)])),
     h("div", { class: list ? "ask-foot is-list" : "ask-foot" },
       !list && refuse,

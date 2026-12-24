@@ -11,7 +11,7 @@ from pathlib import Path
 from caret.runtime import HOME
 
 SETTINGS, HISTORY = HOME / "settings.json", HOME / "history.jsonl"
-DEFAULTS = {"theme": "system", "gpu": True, "every_step": False, "web_help": "parallel", "ask_search": False, "open_keys": "alt+shift+space", "stop_keys": "alt+shift+backspace", "ready": False, "permissions": {},
+DEFAULTS = {"theme": "system", "gpu": True, "every_step": False, "web_help": "parallel", "ask_search": False, "open_keys": "alt+shift+space", "stop_keys": "alt+shift+backspace", "ready": False, "permissions": {}, "super_user": False,
             # What Caret remembers: the app for each job, what the user's own names mean, and the offers they said no to.
             "defaults": {}, "names": {}, "declined": []}
 
@@ -19,14 +19,15 @@ DEFAULTS = {"theme": "system", "gpu": True, "every_step": False, "web_help": "pa
 def settings() -> dict:
     """Saved settings over the defaults. Unknown or damaged values are ignored."""
     try:
-        saved = json.loads(SETTINGS.read_text(encoding="utf-8"))
+        with _saving:  # Windows can't replace a file while it's being read
+            saved = json.loads(SETTINGS.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         saved = {}
     saved = saved if isinstance(saved, dict) else {}
     return {key: saved[key] if isinstance(saved.get(key), type(value)) else value for key, value in DEFAULTS.items()}
 
 
-_saving = threading.Lock()  # the screens and a task can save at the same moment
+_saving = threading.RLock()  # the screens and a task can save at the same moment
 
 
 def save(key: str, value) -> None:
