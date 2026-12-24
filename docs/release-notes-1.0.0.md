@@ -1,6 +1,6 @@
-**Tell your Windows PC what to do in plain words, and it goes and does it.** The AI runs on your own PC, with no account, key or subscription.
+**Type what you want done on your Windows PC, and it does it.** It runs on small AI models on your own machine, with no account, API key or subscription.
 
-This is the first release of an app I vibe-coded because I was bored, OpenAI's Skydive looked very cool, and I didn't want to pay for it. It's for Windows because that's what I use (I like gaming).
+I vibe-coded this for fun, as a proof of concept, after seeing OpenAI's Skydive and not wanting to pay for it. I don't know how actively I'll work on it, so feel free to fork it and run with the idea.
 
 ![A walkthrough of Caret, made from its real screens with sample data](https://raw.githubusercontent.com/anupampatil44/computer_use_model_playground/v1.0.0/docs/images/demo-dark.gif)
 
@@ -17,7 +17,7 @@ To check your download, run `Get-FileHash Caret-Setup-1.0.0.exe` in PowerShell a
 
 ## What it can do
 
-- **Handle the boring things directly:** files, folders, apps, websites, sound and Windows settings.
+- **Handle the simple things directly:** files, folders, apps, websites, sound and Windows settings.
 - **Click and type in other apps,** without taking pictures of your screen.
 - **Do several steps from one request,** such as `open Notepad, write buy milk and save it as shopping`.
 - **Ask what you meant** when it isn't sure. Pick an answer, or type your own.
@@ -40,6 +40,6 @@ A small language model turns loose words into steps. A separate decision model p
 - **One thing goes online by itself.** When you name something Caret doesn't know, it sends that name to Parallel's search service. You can turn this off during setup, or switch to Google in Settings.
 - **English only.** It recognizes risky buttons by their English names.
 - **Only NVIDIA graphics cards have been tested.** AMD and Intel cards should work, and Caret uses the processor if they don't.
-- **Drawing in Paint is an experiment.** It knows 18 pictures. The rest are brave attempts.
+- **Drawing in Paint is an experiment.** It knows 18 pictures. Anything else comes out abstract.
 
 [Guide](https://github.com/anupampatil44/computer_use_model_playground/blob/v1.0.0/README.md) · [Privacy and safety](https://github.com/anupampatil44/computer_use_model_playground/blob/v1.0.0/docs/privacy-and-safety.md) · [Results](https://github.com/anupampatil44/computer_use_model_playground/blob/v1.0.0/docs/models-and-benchmarks.md) · [Help](https://github.com/anupampatil44/computer_use_model_playground/blob/v1.0.0/docs/faq.md)

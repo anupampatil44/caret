@@ -1,10 +1,10 @@
 # Contributing
 
-This project started because I was bored, so if you're bored too, welcome. Bug reports, small fixes and test results from other PCs all help. **Results from AMD and Intel graphics cards would help most**, because nobody has tested them yet.
+I made this for fun and I'm not sure how actively I'll work on it. **If you want to take it somewhere, fork it.** You don't need to ask.
 
-AI-written code is fine here. It would be awkward if it weren't. Just read it, run it and test it before you send it.
+Issues and pull requests are welcome too, but I may be slow to reply. Small fixes are the easiest to say yes to. Results from AMD and Intel graphics cards would be especially useful, because nobody has tested them yet.
 
-For anything big, please open an issue first so we can agree on the idea.
+AI-written code is fine, since most of this is. Just read it and test it first.
 
 ## Set up
 
