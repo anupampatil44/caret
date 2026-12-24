@@ -389,6 +389,7 @@ def _show(what: str, folders: dict[str, Path]) -> Plan | Question | None:
         return source
 
     def run() -> Done:
+        _not_never("explorer.exe")
         subprocess.Popen(f'explorer.exe /select,"{source}"')  # a Windows path cannot contain a quote
         return Done(f"{source.name} is in {source.parent}.")
 
@@ -613,7 +614,13 @@ def _write_theme(values: dict[str, int]) -> None:
 # Windows calls ---------------------------------------------------------------
 
 
+def _not_never(target: str) -> None:
+    if name := apps.never(apps.opens_in(target)):
+        raise ActionError(apps.NEVER.format(name))
+
+
 def _start(target: str, name: str, arguments: str = "") -> Done:
+    _not_never(target)
     try:
         os.startfile(target, arguments=arguments)
     except OSError as error:

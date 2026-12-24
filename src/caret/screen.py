@@ -10,6 +10,7 @@ from typing import Any
 
 import comtypes.client
 import comtypes.gen
+from comtypes import COMMETHOD, GUID, HRESULT, IUnknown
 import uiautomation as auto
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -156,16 +157,55 @@ def _describe(handle) -> Window | None:
     return Window(int(handle), title.value.strip(), _process_name(pid.value), pid.value)
 
 
+class _Key(ctypes.Structure):
+    _fields_ = [("group", GUID), ("number", wintypes.DWORD)]
+
+
+class _Value(ctypes.Structure):
+    _fields_ = [("kind", ctypes.c_ushort), ("unused", ctypes.c_ushort * 3), ("text", ctypes.c_wchar_p), ("more", ctypes.c_void_p)]
+
+
+class _Properties(IUnknown):
+    _iid_ = GUID("{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}")
+    _methods_ = [COMMETHOD([], HRESULT, "GetCount", (["out"], ctypes.POINTER(wintypes.DWORD))),
+                 COMMETHOD([], HRESULT, "GetAt", (["in"], wintypes.DWORD), (["out"], ctypes.POINTER(_Key))),
+                 COMMETHOD([], HRESULT, "GetValue", (["in"], ctypes.POINTER(_Key)), (["in"], ctypes.POINTER(_Value)))]
+
+
+def app_ids(window: Window) -> tuple[list[str], str]:
+    """The ids Windows groups this window under on the taskbar, and the path of its program."""
+    ids, path, properties = [], "", ctypes.POINTER(_Properties)()
+    if not ctypes.windll.shell32.SHGetPropertyStoreForWindow(wintypes.HWND(window.handle), ctypes.byref(_Properties._iid_), ctypes.byref(properties)):
+        value = _Value()
+        properties.GetValue(ctypes.byref(_Key(GUID("{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"), 5)), ctypes.byref(value))
+        if value.kind == 31:  # text
+            ids.append(value.text)
+        ctypes.windll.ole32.PropVariantClear(ctypes.byref(value))
+    if process := kernel32.OpenProcess(0x1000, False, window.pid):
+        try:
+            size, text = wintypes.DWORD(512), ctypes.create_unicode_buffer(512)
+            if not kernel32.GetApplicationUserModelId(wintypes.HANDLE(process), ctypes.byref(size), text):
+                ids.append(text.value)
+            path = _process_path(process)
+        finally:
+            kernel32.CloseHandle(process)
+    return ids, path
+
+
 def _process_name(pid: int) -> str:
     process = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
     if not process:
         return ""
     try:
-        size = wintypes.DWORD(1024)
-        path = ctypes.create_unicode_buffer(size.value)
-        return path.value.rsplit("\\", 1)[-1] if kernel32.QueryFullProcessImageNameW(process, 0, path, ctypes.byref(size)) else ""
+        return _process_path(process).rsplit("\\", 1)[-1]
     finally:
         kernel32.CloseHandle(process)
+
+
+def _process_path(process) -> str:
+    size = wintypes.DWORD(1024)
+    path = ctypes.create_unicode_buffer(size.value)
+    return path.value if kernel32.QueryFullProcessImageNameW(process, 0, path, ctypes.byref(size)) else ""
 
 
 def _short(text) -> str:

@@ -131,9 +131,27 @@ function permissionsPage(app) {
       : "Caret asks the first time it needs to work inside an app. Terminals and password managers are always off limits."),
     h("div", { class: "panel" }, saved.length
       ? saved.map(([name, value]) => row(name, null, segmented(`perm-${name}`, `Permission for ${name}`, [["allow", "Allow"], ["ask", "Ask"], ["never", "Never"]], value, (answer) => app.api.set_permission(name, answer))))
-      : emptyState("shield", "No apps yet", "When you choose “Always allow” for an app, it appears here.")),
+      : emptyState("shield", "No apps yet", "Add one below, or choose “Always allow” when Caret asks.")),
+    addApp(app),
     superGroup(app),
   ];
+}
+
+// Search the installed apps and decide before Caret has ever used one.
+function addApp(app) {
+  const { state } = app;
+  const results = h("div", { class: "found-apps", role: "group", "aria-label": "Matching apps" });
+  const count = h("p", { class: "group-note", role: "status" });
+  function draw() {
+    const query = state.search.trim().toLowerCase();
+    const matches = query ? state.apps.filter((name) => !(name in state.settings.permissions) && name.toLowerCase().includes(query)) : [];
+    results.replaceChildren(...matches.slice(0, 6).map((name) => row(name, null,
+      segmented(`perm-${name}`, `Permission for ${name}`, [["allow", "Allow"], ["ask", "Ask"], ["never", "Never"]], "", (answer) => app.api.set_permission(name, answer)))));
+    count.textContent = !query ? "Never stops Caret from opening, closing or working in an app, even in super user mode."
+      : !matches.length ? "No other app with that name." : matches.length > 6 ? `Showing 6 of ${matches.length}. Keep typing to narrow it down.` : "Choose what Caret may do.";
+  }
+  draw();
+  return group("Add an app", h("div", { class: "row" }, searchBox("Search your installed apps", state.search, (value) => { state.search = value; draw(); })), results, count);
 }
 
 function superGroup(app) {

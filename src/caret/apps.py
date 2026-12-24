@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from difflib import get_close_matches
 from ctypes import wintypes
 from functools import lru_cache
+from pathlib import PureWindowsPath
 
 import comtypes.client
+import comtypes.gen
 
 from caret import store
+
+NEVER = "You've set {} to Never. Change it in Permissions if you want Caret to use it."
 
 # Terminals, script hosts and system tools can do anything, so Caret never opens or controls them.
 BLOCKED = re.compile(r"powershell|command prompt|terminal|\bwsl\b|\bbash\b|\bcmd\b|registry|^run$|python|\bidle\b|task scheduler|services|computer management"
@@ -37,13 +42,71 @@ CALLED = {"browser": "browser", "web browser": "browser", "internet browser": "b
 class App:
     name: str
     target: str
+    path: str = ""  # the program its shortcut starts. Store apps have none
 
 
 @lru_cache(maxsize=1)
 def load_apps() -> tuple[App, ...]:
     items = comtypes.client.CreateObject("Shell.Application").NameSpace("shell:AppsFolder").Items()
     found = (items.Item(index) for index in range(items.Count))
-    return tuple(App(item.Name, "shell:AppsFolder\\" + item.Path) for item in found if not _NOT_AN_APP.search(item.Path))
+    return tuple(App(item.Name, "shell:AppsFolder\\" + item.Path, _starts(item)) for item in found if not _NOT_AN_APP.search(item.Path))
+
+
+def _starts(item) -> str:
+    return str(item.QueryInterface(comtypes.gen.Shell32.FolderItem2).ExtendedProperty("System.Link.TargetParsingPath") or "")
+
+
+# Permissions are saved by Start menu name, but Paint's window says "mspaint" and Outlook's says "olk". Windows' own ids join the two.
+
+
+def names(ids: Iterable[str], path: str, called: str) -> list[str]:
+    """Every name Permissions may have for an app, given what Windows says about it. Its Start menu name comes first."""
+    ids = [name.casefold() for name in ids if name]
+    also = {_plain(_ALSO_CALLED.get(called.casefold(), called)), *(_plain(name.split("_")[0].split(".")[-1]) for name in ids if "!" in name)}
+    found = [app.name for name in ids for app in load_apps() if app.target.casefold() == "shell:appsfolder\\" + name]
+    found += [app.name for app in load_apps() if _plain(app.name) in also]
+    if path and called.casefold() not in _ALSO_CALLED:  # other shortcuts start explorer.exe too
+        wanted = PureWindowsPath(path)
+        near = [(app.name, PureWindowsPath(app.path)) for app in load_apps() if app.path]
+        same = {name for name, program in near if program == wanted} or {name for name, program in near if program.parent == wanted.parent and _launches(program.stem, wanted.stem)}
+        found += same if len(same) == 1 else []  # several shortcuts to one program don't say which app it is
+    return list(dict.fromkeys([*found, called]))
+
+
+def _plain(name: str) -> str:
+    return re.sub(r"\W", "", name.casefold())
+
+
+def _launches(one: str, other: str) -> bool:
+    """blender-launcher.exe starts blender.exe."""
+    one, other = one.casefold(), other.casefold()
+    return one.startswith(other) or other.startswith(one)
+
+
+def opens_in(target: str) -> list[str]:
+    """The names of the app that opens this app, program, folder, file or address, as far as Windows says."""
+    if app := next((app for app in load_apps() if app.target == target), None):
+        return names([target.partition("\\")[2]], app.path, PureWindowsPath(app.path).stem.capitalize() or app.name)
+    if os.path.isdir(target) or target == "explorer.exe":
+        return names([], "", "Explorer")
+    if re.fullmatch(r"\w+\.exe", target):
+        path = next((app.path for app in load_apps() if PureWindowsPath(app.path).name.casefold() == target), "")
+        return names([], path, target.removesuffix(".exe").capitalize())
+    kind = re.match(r"[a-z][\w+.-]+(?=:)", target)
+    kind = kind[0] if kind else PureWindowsPath(target).suffix
+    path = _association(2, kind)
+    return names([_association(21, kind)], path, PureWindowsPath(path).stem.capitalize() or _association(4, kind)) if kind else []
+
+
+def _association(what: int, kind: str) -> str:
+    """Windows' answer about a file type or kind of address: 2 = the program's path, 4 = its name, 21 = its app id."""
+    text, size = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+    return "" if ctypes.windll.shlwapi.AssocQueryStringW(0, what, kind, None, text, ctypes.byref(size)) else text.value
+
+
+def never(called: Iterable[str]) -> str:
+    """The first of these names the user has set to Never."""
+    return next((name for name in called if store.permission(name) == "never"), "")
 
 
 def allowed_names() -> list[str]:

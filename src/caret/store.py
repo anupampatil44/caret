@@ -40,8 +40,11 @@ def save(key: str, value) -> None:
         os.replace(temporary, SETTINGS)
 
 
-def permission(app: str) -> str:
-    return settings()["permissions"].get(app, "ask")
+def permission(*names: str) -> str:
+    """The answer for an app that may be saved under any of these names. Never always wins."""
+    saved = settings()["permissions"]
+    answers = [saved[name] for name in names if name in saved]
+    return "never" if "never" in answers else answers[0] if answers else "ask"
 
 
 def set_permission(app: str, answer: str) -> None:
