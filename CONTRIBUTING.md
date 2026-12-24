@@ -49,11 +49,10 @@ Two easy places to start in `src/caret`:
 
 ## Pictures
 
-If you change how the app looks, retake the pictures. Both scripts use sample data and need Microsoft Edge.
+If you change how the app looks, retake the pictures in `docs`. The script uses sample data and needs Microsoft Edge.
 
 ```powershell
-.venv\Scripts\python docs\screenshots.py    # the still pictures
-.venv\Scripts\python docs\demo.py           # the moving one, about a minute
+.venv\Scripts\python docs\screenshots.py
 ```
 
 Please don't add pictures of your own screen. They can show private names and files.

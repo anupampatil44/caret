@@ -72,6 +72,7 @@ The third row is the fairest guess at how it does with wordings it hasn't seen.
 | --- | --- |
 | Finding a Windows setting from everyday words, 20 requests | 19 right, 1 wrong page |
 | Leaving unrelated requests alone, 12 requests | 11 right, 1 wrong page |
+| Answers typed in your own words, 26 exchanges with made-up search results | 20 right, 1 asked again, 5 wrong |
 | Whole tasks in real apps, 10 tasks | 8 done |
 
 The whole-task test moves real windows and types. It's from an earlier build on 23 December 2026, with Qwen3.5 2B as the language model, and **hasn't been repeated since Gemma became the default**.
@@ -85,7 +86,7 @@ The whole-task test moves real windows and types. It's from an earlier build on 
 
 The laptop's built-in Intel graphics took about 12 s per click, slower than its processor, so Caret skips built-in graphics.
 
-Caret starts loading the models when you open the bar, and unloads them after 10 minutes without use. Many requests need no model at all: see [How Caret works](how-it-works.md).
+Caret starts loading the models when you open the bar, and unloads them after 3 minutes without use, or after about 30 seconds if you close the bar without asking for anything. **Models > Free memory now** unloads them at once. Many requests need no model at all: see [How Caret works](how-it-works.md).
 
 ## Using another model
 
@@ -128,8 +129,12 @@ Set up the project as in [Contributing](../CONTRIBUTING.md), and let Caret downl
 | `python benchmarks/steps.py` | Requests with several steps | |
 | `python benchmarks/clarify.py` | Questions | `--live` sends ten app names to Parallel |
 | `python benchmarks/typed.py` | Answers typed in your own words | |
+| `python benchmarks/next_action.py` | Carrying on inside an app after the first click | |
+| `python benchmarks/drawings.py` | Drawing ten subjects | Saves pictures for you to judge |
 | `python benchmarks/settings.py` | Finding Windows settings | |
 | `python benchmarks/devices.py` | Speed of each graphics card and the processor | |
+| `python benchmarks/resources.py` | Memory and processor use, working and idle | |
+| `python benchmarks/lifecycle.py` | Whether Quit or a crash leaves anything running | Starts a separate hidden copy of Caret |
 | `python benchmarks/live.py` | Whole tasks in real apps | **Moves windows and types on your PC** |
 
 Add `--processor` to leave the graphics card out, except with `devices.py`. Add `--notes` to the everyday, vague, steps and questions tests to run them with ten saved notes. All but the last three also take model files, given by their place in Caret's models folder:

@@ -1,4 +1,4 @@
-"""Takes the README's pictures: Caret's real pages with sample data, in a hidden Edge window.
+"""Takes the pictures in docs: Caret's real pages with sample data, in a hidden Edge window.
 
     python docs/screenshots.py
 """
@@ -46,9 +46,6 @@ STATE = {
 CARD_SHOWN = {"text": "unsloth/Qwen3.5-4B-GGUF", "name": "unsloth/Qwen3.5-4B-GGUF", "link": "", "maker": "unsloth", "madeFrom": "Qwen/Qwen3.5-4B", "parameters": 4205751296, "downloads": 2314043, "likes": 680,
               "updated": "2026-03-02", "license": "apache-2.0", "problem": "", "advice": "", "files": [{"id": "1", "file": "Qwen3.5-4B-Q4_K_M.gguf", "size": 2740937888, "room": CARD}]}
 
-FRESH = {**store.DEFAULTS}
-EMPTY = {"text": "", "file": "", "lines": []}
-
 
 def asking(task, title, facts, answers, no="No", box=False):
     return {"current": {"id": "9", "task": task, "status": "asking", "steps": [], "message": "", "undo": False, "ask": {"title": title, "facts": facts, "answers": answers, "no": no, "box": box}}}
@@ -56,21 +53,14 @@ def asking(task, title, facts, answers, no="No", box=False):
 
 # file name, page, width, height, what is different from STATE
 SCENES = [
-    ("home", "main", 1040, 640, {}),
     ("models", "main", 1040, 1040, {"page": "models", "found": {"write": CARD_SHOWN}}),
     ("settings", "main", 1040, 1370, {"page": "settings"}),
     ("memory", "main", 1040, 640, {"page": "settings"}),
-    ("welcome", "main", 1040, 720, {"installed": False, "settings": {**FRESH, "theme": "dark"}}),
-    ("notes", "main", 1040, 720, {"installed": False, "notes": EMPTY, "job": {"title": "Downloading Caret's models", "done": 1.62e9, "total": 5.96e9}, "settings": {**FRESH, "theme": "dark"}}),
     ("searching", "float", 500, 60, {"current": {"id": "9", "task": "open obs", "status": "working", "doing": "Searching the web for “obs”", "steps": [], "message": "", "ask": None, "undo": False}}),
-    ("remember", "float", 500, 216, asking("open my email in chrome", "Always open Gmail in Chrome for “email”?", [["Done", "Opened Gmail in Chrome."], ["Saves this note", "My email is Gmail. Open it in Chrome."], ["Change it later", "Settings, Memory"]], [["yes", "Always"]])),
-    ("bar", "float", 680, 412, {}),
     ("approval", "float", 500, 190, asking("delete old-draft.txt", "Move old-draft.txt to the Recycle Bin?", [["Where", r"In C:\Users\you\Documents"], ["Why ask", "This removes the file."]], [["yes", "Allow"]])),
     ("question", "float", 500, 372, asking("open davinci", "Did you mean DaVinci Resolve?", [["You said", "open davinci"], ["Looked up", "“davinci” with Parallel"]],
                                            [["a", "Search google for DaVinci Resolve"], ["b", "Search youtube for DaVinci Resolve tutorial"], ["c", "Search in my browser"]], "Cancel", True)),
 ]
-
-BOTH = {"home"}  # also taken in light
 
 
 def copy_pages(folder: Path):
@@ -103,8 +93,7 @@ if __name__ == "__main__":
         for name, view, width, height, changes in SCENES:
             if "current" in changes:
                 changes["current"]["started"] = time.time()  # so the clock shows only a second or two
-            for theme in ("dark", "light") if name in BOTH else ("dark",):
-                target = DOCS / "images" / f"{name}{'-light' if theme == 'light' else ''}.png"
-                then = "[...document.querySelectorAll('h2')].find((title) => title.textContent === 'Memory').scrollIntoView();" if name == "memory" else ""
-                take(temporary, page(changes, theme, then), name, view, width, height, 1.5, target)
-                print(target)
+            target = DOCS / "images" / f"{name}.png"
+            then = "[...document.querySelectorAll('h2')].find((title) => title.textContent === 'Memory').scrollIntoView();" if name == "memory" else ""
+            take(temporary, page(changes, "dark", then), name, view, width, height, 1.5, target)
+            print(target)

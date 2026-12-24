@@ -65,9 +65,21 @@ It wasn't sure, and it does nothing when it isn't sure. These help:
 - Use the name on the button: `click Reply all`.
 - Ask for one thing at a time.
 
+### A question appeared but I can't type in it
+
+You were using another app, so Caret left the keyboard there. Click the box or press your Caret shortcut, then type.
+
+### It got stuck partway
+
+Caret asks what to do when nothing it tries changes the screen, or when one step takes more than 12 actions or 2 minutes. The card says what is done and what isn't. Let it try again, choose **Show how online**, or choose **Stop here** and finish by hand.
+
+### How do I close it completely?
+
+The **X** only closes the window. Caret stays in the tray, next to the clock, so your shortcut keeps working. To close it completely, right-click its tray icon and choose **Quit**. That also unloads the models.
+
 ### It can't see anything in my app
 
-Caret reads apps through Windows' accessibility interface, not pictures. Games, drawing canvases and some older apps offer little or nothing to read. It also can't work with apps running as administrator.
+Caret reads apps through Windows' accessibility interface, not pictures. Games, drawing canvases and some older apps offer little or nothing to read. It can draw simple pictures in Paint, but it can't see what is already there. It also can't work with apps running as administrator.
 
 ### "Documents already has something called…"
 
@@ -93,7 +105,7 @@ It should use a separate Radeon RX, Radeon Pro or Intel Arc card, but **nobody h
 
 ### How much memory does it use?
 
-With a graphics card, the two recommended models take about 4.6 GB of its memory and 2.3 GB of normal memory. Without one, they need normal memory instead. They're unloaded after 10 minutes without use. We haven't measured the smallest PC it works on.
+With a graphics card, the two recommended models take about 4.6 GB of its memory and 2.3 GB of normal memory. Without one, they need normal memory instead. They're unloaded after 3 minutes without use, or after about 30 seconds if you close the bar without asking for anything. To unload them at once, choose **Models > Free memory now**. We haven't measured the smallest PC it works on.
 
 ### Can I use a different model?
 
@@ -109,7 +121,7 @@ If it still doesn't work, the card says why. Usually the terms were accepted wit
 
 ### Is it completely private?
 
-Your screen, files and full requests are never sent to an AI service. One thing is sent by default: when you name something Caret doesn't know, that name goes to a search service. You can turn that off. [Everything that leaves your PC is listed here](privacy-and-safety.md#what-leaves-your-pc).
+Your screen, files and full requests are never sent to an AI service. One thing is sent by default: when you name something Caret doesn't know, that name goes to a search service, and so does your description if you explain it. You can turn that off. [Everything that leaves your PC is listed here](privacy-and-safety.md#what-leaves-your-pc).
 
 ### Does it record my screen?
 

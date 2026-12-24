@@ -334,8 +334,8 @@ function pick(label, options, value, onChange, key) {
 function webHelpNote(app) {
   const link = (text, address) => h("button", { type: "button", class: "link", onclick: () => app.api.open_link(address) }, text);
   return {
-    parallel: ["When you name something Caret doesn't know, it looks that name up by itself. Parallel receives the name and your IP address, and may use search words for training. ", link("Terms", "https://parallel.ai/customer-terms"), link("Privacy policy", "https://parallel.ai/privacy-policy")],
-    google: "When you name something Caret doesn't know, it looks that name up by itself. Google receives the name and your IP address. Google doesn't allow automated searches, so it may show you a robot check.",
+    parallel: ["When you name something Caret doesn't know, it looks that name up by itself. Parallel receives the name, any description you add and your IP address, and may use search words for training. ", link("Terms", "https://parallel.ai/customer-terms"), link("Privacy policy", "https://parallel.ai/privacy-policy")],
+    google: "When you name something Caret doesn't know, it looks that name up by itself. Google receives the name, any description you add and your IP address. Google doesn't allow automated searches, so it may show you a robot check.",
     off: "Caret never searches by itself. It asks you a question instead.",
   }[app.state.settings.web_help];
 }
@@ -437,7 +437,7 @@ function setupWindow(app) {
       point("shield", "You stay in charge", "Caret asks before it sends, buys, deletes or installs anything."),
       point("stop", "Stop at any time", ["Press ", shortcut(state.settings.stop_keys), " from any app."]),
       point("download", "One download", "The AI models are about 6 GB."),
-      point("search", "Looks up names it doesn't know", ["Caret looks these up online with Parallel, which sees the name and your IP address. ",
+      point("search", "Looks up names it doesn't know", ["Caret looks these up online with Parallel, which sees the name, any description you add and your IP address. ",
         h("label", { class: "check" }, h("input", { type: "checkbox", checked: state.settings.web_help !== "off", "data-key": "setup-web", onchange: (event) => app.setting("web_help", event.target.checked ? "parallel" : "off") }), "Allow this")])),
     jobNotice(app),
     h("div", { class: "setup-actions" }, button(state.jobError ? "Try again" : "Download and set up", { kind: "primary", onClick: download, focusKey: "setup-next" }))];

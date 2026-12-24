@@ -103,7 +103,16 @@ Caret reads the window through Windows' accessibility interface, the one screen 
 
 If you name a control exactly, as in `click Reply`, no model is used. Otherwise the decision model answers three short questions: is the request clear, is the right control on this screen, and which one is it? It can only pick from the list, so it can't invent a button. Caret then checks that the control hasn't changed, and asks you first if its name suggests a risk, such as **Send** or **Pay**.
 
-One step can take up to five clicks. After that Caret stops instead of wandering.
+Some steps need several actions. After each one, Caret reads the window again and decides what comes next. It asks you what to do when:
+
+- nothing it tried changed what's on screen;
+- one step has taken 12 actions or 2 minutes.
+
+The card says what was done and what wasn't. You can let it try again, open a web search that shows how, or stop there.
+
+### Drawing in Paint
+
+`draw a duck` opens Paint and draws with the mouse. Caret has 18 pictures built in: duck, cat, dog, house, tree, sun, car, fish, flower, smiley, boat, snowman, person, star, heart, circle, square and triangle. For anything else the language model describes the shapes, and **the result is rough**. Caret only draws on an empty picture. Moving the mouse or switching windows stops it. *(`drawing.py`)*
 
 ## When it doesn't understand
 
@@ -113,7 +122,7 @@ The request is `open davinci`, and no app or site on this PC has that name.
 2. **One search.** Caret sends that one word to Parallel, or to Google if you chose it, and shows **Searching the web for “davinci”**.
 3. **One question.** The language model reads the results and suggests a question with up to three answers.
 4. **Checks.** Answers based on the web may only open or search for something. An answer containing an address or file you didn't write is dropped.
-5. **You choose.** You can pick an answer or type your own. Typing `gmail` after `open my email in chrome` opens Gmail in Chrome, and typing a new request replaces the old one. Your answer then runs like any other step, with the same checks and approvals, because saying what you meant isn't permission. If your own words are still unclear, Caret asks once more and then stops, so it can't go round in circles.
+5. **You choose.** You can pick an answer or type your own. Typing `gmail` after `open my email in chrome` opens Gmail in Chrome, and typing a new request replaces the old one. Your answer then runs like any other step, with the same checks and approvals, because saying what you meant isn't permission. If you describe the name instead, as in `the video editor`, Caret looks up `davinci video editor` the same way and asks once more. It never asks more than twice, so it can't go round in circles, and it opens your browser only when you choose or ask for a search.
 
 ![Caret asking what you meant by davinci](images/question.png)
 
@@ -151,7 +160,8 @@ Caret's memory is a text file, `memory.txt`, with one note per line. You can edi
 | `sites.py` | Browsers, websites and everyday words such as "email" |
 | `memory.py` | Your notes, and what each one means |
 | `screen.py` | Reads windows and controls. It never clicks |
-| `hands.py` | Clicks and types |
+| `hands.py` | Clicks, types and draws |
+| `drawing.py` | The built-in pictures, and the checks on ones the language model describes |
 | `models.py` | Finds, downloads and checks models |
 | `account.py` | Keeps the Hugging Face token, for models with terms to accept |
 | `runtime.py` | Runs the models on the graphics card or processor |
