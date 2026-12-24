@@ -67,7 +67,8 @@ Probably not very actively. I vibe-coded it for fun, as a proof of concept. If y
 - Asks before it deletes, sends, buys, installs or signs in, unless you turn that off.
 - Asks what you meant when it isn't sure. Pick an answer or type your own.
 - Suggests real buttons when it gets lost inside an app, so you don't have to work out what they're called.
-- [Looks things up](#when-it-doesnt-know-something) on the web when it doesn't know them, and the model on your PC reads the results.
+- Finds your files by roughly what they're called. `open my resume` opens `Anupam_s_Resume.pdf` when that folder is in front of you, and asks first when it isn't.
+- [Looks things up](#when-it-doesnt-know-something) on the web when nothing on your PC fits, and the model on your PC reads the results.
 - Remembers how you like things opened, in a plain text file you can edit.
 - Skips the AI when it can. Renaming a file doesn't need a neural network.
 
@@ -152,7 +153,10 @@ flowchart TD
   C --> D{"Do the steps match<br/>what you asked?"}
   D -->|yes| E
   D -->|"no, or unclear"| Q["Caret asks what you meant"]
-  E -->|"a name nobody here knows"| W["Looks the name up online,<br/>if that's allowed"]
+  E -->|"a name nobody here knows"| V["Checks the open folder, your files,<br/>then the window and a screenshot"]
+  V -->|"one clear match"| J
+  V -->|"a few, or not sure"| Q
+  V -->|"nothing"| W["Looks the name up online,<br/>if that's allowed"]
   W --> Q
   Q -->|"you pick or type an answer"| B
   E --> F{"Is there a direct way<br/>to do this step?"}
@@ -200,9 +204,9 @@ If you name a button exactly or count, as in `open the second video`, no picture
 
 ### When it doesn't know something
 
-Small models would rather guess than admit they don't know, so Caret looks things up. There are two cases.
+Small models would rather guess than admit they don't know, so Caret looks things up. Your PC comes first and the web comes last. There are two cases.
 
-**A name it doesn't know.** You type `open davinci` and nothing on your PC is called that. Caret searches for that name, and the language model turns the results into a question with up to three answers.
+**A name it doesn't know.** You type `open davinci`. Caret checks the folder you have open, then your own folders, then the names in the window, then a screenshot of it. If something might fit, it shows you and asks. Only when nothing does, it searches the web for that name, and the language model turns the results into a question with up to three answers.
 
 **How to do something in an app.** You're in Gmail, you type `remind me about this tomorrow`, and no button is called that. Caret searches for `how to remind me about this tomorrow in Gmail`, and then offers buttons that are really on your screen, such as **Snooze**. Pick one, and it carries on from there.
 
@@ -210,7 +214,7 @@ In both cases:
 
 1. **Python decides what may be sent.** A name can't look like a file, an address or a long number. A "how to" is sent only if every word is on [a fixed list of everyday words](src/caret/lookup.py), such as "move", "page" and "bigger", and only with the name of an installed app or a well-known website. `show the chat with Priya` isn't searched, because "Priya" isn't on the list.
 2. **It uses** [Parallel](https://parallel.ai), which needs no key or account, or Google if you prefer.
-3. **You choose.** Nothing opens and nothing is clicked until you do.
+3. **You choose.** Nothing opens and nothing is clicked until you do. If you answer that it's a file or a folder, Caret looks there and doesn't search again.
 
 Web pages can say anything, so the results are never treated as instructions. They can only help word a question. A risky button still needs its own yes.
 

@@ -79,7 +79,7 @@ Caret has no telemetry, no account and no server of its own. Your screen, your f
 | First run | A download request | GitHub and Hugging Face |
 | You look up or download another model | The model's name | Hugging Face |
 | You add a Hugging Face token, or use a model with terms to accept | Your token, and the model's name | Hugging Face |
-| You name something Caret doesn't know | That name, without asking first | Parallel, or Google if you chose it. Nothing if web help is off |
+| You name something Caret doesn't know and can't find on your PC | That name, without asking first. Never one with your Windows user name in it, or one you said is a file or folder | Parallel, or Google if you chose it. Nothing if web help is off |
 | You describe that name in your own words, such as `the video editor` | The name and your description, without asking first | The same service. Nothing if web help is off |
 | You ask for something in an app and Caret can't tell how | `how to`, what you asked for and the app's name, without asking first. Only if every word is on a list of everyday words | The same service. Nothing if web help is off |
 | You ask for a website or a search | The address or search words | That site, in your browser |

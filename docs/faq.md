@@ -15,7 +15,7 @@ The installer isn't signed, because a signing certificate costs money. Choose **
 To check your download first, open PowerShell in your Downloads folder and run:
 
 ```powershell
-Get-FileHash Caret-Setup-1.1.0.exe
+Get-FileHash Caret-Setup-1.1.1.exe
 ```
 
 The result should match `SHA256.txt` on the [release page](https://github.com/anupampatil44/caret/releases/latest). Capital letters don't matter.

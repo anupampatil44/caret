@@ -14,6 +14,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Literal, NoReturn, Protocol
 
 from caret import actions, apps, drawing, hands, lookup, memory, planner, screen, sight, sites, store
@@ -23,9 +24,12 @@ from caret.screen import Control, Window
 MOST_QUESTIONS = 2  # about what the user meant: one, and one more when their own words are still unclear
 # Per step, and only until the user says to carry on. The time doesn't count waiting for the user.
 MOST_ACTIONS, MOST_SECONDS = 12, 120
+OTHER = "Something else"
 GUESS = "This is Caret's best guess at what you mean."
 FINISHED = ("Look at the task and what was done so far. Has the whole task been carried out?",
             "yes: what was done completes the task", "no: something in the task still has to be done")
+# Without this, "open davinci" got the question "Do you mean Close?". It told 17 of 18 good and silly guesses apart.
+MEANT = ("Is this item what the request means?", "yes: the item's name is another way to say what they asked for", "no: the item is something else")
 # Never controlled, whatever the user's permissions say.
 OFF_LIMITS = re.compile(r"1password|bitwarden|keepass|lastpass|dashlane|nordpass|protonpass|credential|taskmgr|regedit|mmc|cmd\.exe|conhost|powershell|pwsh", re.IGNORECASE)
 RISKY = re.compile(r"\b(?:send|submit|post|publish|share|reply all|buy|pay|purchase|order|checkout|check out|book|subscribe|donate|transfer|delete|remove|erase|discard|clear all"
@@ -113,6 +117,8 @@ class Task:
         self.unknown = self.described = ""  # the name Caret looked up, and that name with the user's description of it
         self.lost: tuple[Window, str, list[Control]] | None = None  # where Caret couldn't tell which control was meant
         self.start_with = ""  # the control the user picked when asked
+        self.files: dict[str, tuple[list[Path], bool]] = {}  # what was found on this PC for some words
+        self.nearby = False  # they said it's on this PC, so the web can't help
         self.read_up: dict[str, list[str]] = {}  # searches for how to do something, and what came back
         self.lesson: tuple[str, str] | None = None  # a note worth keeping, and the question to ask first
         self.notes = memory.for_model(self.original)
@@ -247,8 +253,8 @@ class Task:
         if error.answer:  # asked which one, they said something else
             return self._in_their_words(error.answer, str(error), error, unclear, {})
         lost = bool(error.words and not error.name)  # inside an app
-        online, found, question, answers = self.web_help in lookup.SERVICES, [], str(error) if lost else "", []
-        words = error.words if online and lost else lookup.sendable(error.words, self.described or self.original) if online and error.name and not self._is_file(error.words) else ""
+        online, found, question, answers = self.web_help in lookup.SERVICES and not self.nearby, [], str(error) if lost or self.nearby else "", []
+        words = error.words if online and lost else lookup.sendable(error.words, self.described or self.original) if online and error.name and not self._is_file(error.words) and not self._own_name(error.words) and not words_in(error.words) <= _VAGUE_WORDS else ""
         if not lost and words == self.unknown:  # looked up already
             words = ""
         if words and not lost:
@@ -310,10 +316,12 @@ class Task:
         if _LOOK_IT_UP.fullmatch(text):
             self._search_browser(error, error.words or self.request)
         same = [value for value, label in offered.items() if text.casefold() in {value.casefold(), label.casefold()}]
-        if not same and offered and _YES.fullmatch(text) and (len(offered) == 1 or question.startswith("Did you mean")):
-            same = list(offered)  # the likeliest comes first
+        if not same and offered and _YES.fullmatch(text) and (len(offered) == 1 or question.startswith("Did you mean")) and (words_in(next(iter(offered))) - _USUAL_WORDS) & words_in(question):
+            same = list(offered)  # the likeliest comes first, if that's what the question was about
         if same:
             return self._picked(same[0], error, offered)
+        if error.name and (steps := self._on_this_pc(text, error)):
+            return steps
         if is_command(text):
             return self._instead_do(text)
         if not any(value.casefold().startswith(f"search {text.casefold()} ") for value in offered) and (opening := opening_with(unclear, text)):
@@ -339,6 +347,24 @@ class Task:
         if error.name and not re.search(r"\b(?:google|web|internet|online|search|look up)\b", text, re.IGNORECASE) and any(_WEB_SEARCH.match(step) for step in steps):
             raise Confused(str(error), error.words, name=True)  # they never asked for a search, and web help may be off
         return steps
+
+    def _on_this_pc(self, text: str, error: Confused) -> list[str]:
+        """Steps when the answer says which file or folder it is: its name, such as "the pdf resume", or only where it is, such as "in downloads"."""
+        name, somewhere = actions.name_words(text), bool(_NEARBY.search(text))
+        try:
+            if name and (actions.plan(text) or opening_with(self.original, text)):  # "open chrome" is a request of its own
+                return []
+        except actions.ActionError:
+            return []
+        if not name and not somewhere:
+            return []
+        for words in ([text] if name else []) + [f"{error.words} {text}"]:
+            if path := self._pick_file(words):
+                return [f'open "{path}"']
+        if somewhere:
+            self.nearby = True
+            raise Confused(f"I looked, but I can't find “{' '.join(name) or error.words}” there. What is it called?", error.words, name=True)
+        return []
 
     def _instead_do(self, request: str) -> list[str]:
         self.request = request
@@ -404,6 +430,55 @@ class Task:
             names = []
         self._check()
         return list(dict.fromkeys([*([self.seen] if 0 < len(self.seen) <= 60 and any(control.name == self.seen for control in shown) else []), *names]))[:3]
+
+    def _files(self, text: str) -> tuple[list[Path], bool]:
+        """Files on this PC that could be meant, and whether they're where the user is looking. Only their names are read."""
+        if text not in self.files:
+            here = screen.folder(self.window) if self.window and self.window.exists and not self._never(self.window) else None
+            self.files[text] = actions.files_called(text, actions.personal_folders(), here)
+            self._check()
+        return self.files[text]
+
+    def _pick_file(self, text: str) -> str:
+        """The path of the file that is meant, or "". Asks unless exactly one fits and it's where the user is looking."""
+        paths, sure = self._files(text)
+        if not paths or (sure and len(paths) == 1):
+            return str(paths[0]) if paths else ""
+        choice = self._which(actions.Question("Which of these files do you mean?" if len(paths) > 1 else "Do you mean this file?", (*map(str, paths[:5]), OTHER), text))
+        if choice == OTHER:
+            self.files[text] = [], False
+        return "" if choice == OTHER else choice
+
+    def _on_screen(self, step: str, name: str) -> bool:
+        """Looks for something Caret doesn't know in the window in front, by name and then in a picture. False when it isn't there."""
+        window = self.window
+        if window is None or not window.exists or not actions.name_words(name) or not (self.permission(*app_names(window)) == "allow" or self.super_user()):
+            return False  # a question about permission would only confuse things
+        try:
+            self._permit(window)
+            controls = [control for control in self._read(window) if control.kind not in {"Edit", "Document"} and control.name]
+        except CannotDo:
+            return False
+        fitting = {control.name: control for control in reversed(controls) if actions.called(control.name, actions.name_words(name))}
+        if not fitting and (seen := self._by_sight(window, step)) and seen.name and self.models.decide().yes({"request": step, "item": seen.describe()}, MEANT) >= 0.5:  # both models have to agree
+            fitting = {seen.name: seen}
+        if not fitting:
+            return False
+        names = list(reversed(fitting))[:4]
+        exact = [shown for shown in names if shown.casefold() == name.casefold()]
+        if len(exact) != 1:
+            choice = self._ask_meaning(f"Do you mean {'this' if len(names) == 1 else 'one of these'} in {place(window)}?", [("You said", self.request)], [(shown, shown) for shown in (*names, OTHER)])
+            if isinstance(choice, Typed) and choice.casefold() not in {shown.casefold() for shown in (*names, OTHER)}:
+                raise Confused("What did you mean?", name, name=True, answer=choice)
+            exact = [shown for shown in names if shown.casefold() == choice.casefold()]
+        if exact:
+            self._act(window, step, "click", exact[0], fitting[exact[0]], controls, [])
+        return bool(exact)
+
+    def _own_name(self, words: str) -> bool:
+        """Whether these words hold the user's name, which is nobody else's business."""
+        user = os.environ.get("USERNAME", "").casefold()
+        return len(user) > 2 and user in words.casefold()
 
     def _is_file(self, name: str) -> bool:
         try:
@@ -485,7 +560,7 @@ class Task:
         if not several and (recipe(self.request) or _CLICK.match(self.request) or (self.window and (_ON_SCREEN.search(self.request) or is_item(self.request)))):
             return [self.request]
         unknown = _OPENING.fullmatch(self.request)
-        if unknown and len(unknown[1].split()) < 3:
+        if unknown and (len(unknown[1].split()) < 3 or self._files(unknown[1])[0]):
             return [self.request]  # a name nobody here knows. The model would open something else instead.
         try:
             steps = self._stay(planner.split(self.models.write(), self.request, apps.allowed_names(), self.notes, self._here()))
@@ -612,7 +687,15 @@ class Task:
     # Working inside an app ----------------------------------------------------
 
     def _in_app(self, step: str) -> None:
-        if (found := _OPENING.fullmatch(step)) and not self.in_app and not (self.window and is_item(step)):
+        # Everything on this PC comes before the web: the open folder, the user's folders, then what is on screen.
+        found = _OPENING.fullmatch(step)
+        if found and (not self.in_app or (self.window and screen.folder(self.window))) and (path := self._pick_file(found[1])):
+            self._do(f'open "{path}"')
+            return
+        if found and not self.in_app and not (self.window and is_item(step)):
+            if self._on_screen(step, found[1]):
+                return
+            self.nearby = self.nearby or bool(_NEARBY.search(found[1]))
             raise Confused(f"I couldn't find an app or website called “{found[1]}”, or Caret isn't allowed to open it.", found[1], name=True)
         kind, *parts = recipe(step) or ("click",)
         if self._from_a_note(step):
@@ -825,11 +908,23 @@ class Task:
             if RISKY.search(label) or (not control.name and _RISKY_ICON.search(label)) or self.every_step:
                 self._approve(f"Press “{label}”?", [("App", app_name(window)), ("Task", step)], "Caret always asks before this kind of button.")
             self._permit(window)
+            if control.kind == "ListItem" and _OPENS.search(step) and (path := self._row(window, control.name)):  # a click only selects it
+                self._do(f'open "{path}"')
+                done.append(f"Opened {control.name}")
+                return window
             hands.click(window, control)
             done.append(f"Used {control.describe()}")
             self._told(f"Used “{label}”", app_name(window), "\n".join(before))
         self.window = self._settle(window, before)
         return self.window
+
+    def _row(self, window: Window, name: str) -> str:
+        """The path of a row in File Explorer, which may hide the end of its name. "" when it isn't one file or folder."""
+        try:
+            rows = [path for path in folder.iterdir() if name in {path.name, path.stem}] if (folder := screen.folder(window)) else []
+        except OSError:
+            return ""
+        return str(rows[0]) if len(rows) == 1 else ""
 
     def _look(self, window: Window, controls: list[Control]) -> tuple:
         return window.title, *(control.describe() for control in controls)
@@ -1099,7 +1194,8 @@ class Task:
 
 
 _RISKY_ICON = re.compile(r"\b(?:trash|garbage|bin|basket|cart|cross|x)\b", re.IGNORECASE)  # an icon has no name to go by, so ask
-_OPENING = re.compile(r"(?:open|launch|start|run|fire up|pull up|bring up)(?: up)? (?:the |my )?([\w .+-]+?)(?: app)?", re.IGNORECASE)
+_OPENING = re.compile(r"(?:open|launch|start|run|fire up|pull up|bring up)(?: up)? (?:the |my )?([\w .+'’-]+?)(?: app)?", re.IGNORECASE)
+_NEARBY = re.compile(r"\b(?:(?:file )?explorer|folders?|files?|pdf|docx?|documents?|downloads?|desktop|pictures|this window|here|on (?:my |the |this )?(?:screen|pc|computer|laptop))\b", re.IGNORECASE)  # it's on this PC
 _OPENS = re.compile(r"\b(?:open|launch|start|run|fire up|pull up|bring up|new)\b", re.IGNORECASE)
 _SEVERAL = re.compile(r"\b(?:and|then|after|before)\b|[,;]", re.IGNORECASE)
 _PAINT = re.compile(r"(?:ms |microsoft )?paint", re.IGNORECASE)
@@ -1117,8 +1213,8 @@ _CLICK = re.compile(r"(?:click|tap|select|choose|press) ", re.IGNORECASE)
 _PLACES = {"first": 0, "1st": 0, "top": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2, "fourth": 3, "4th": 3, "fifth": 4, "5th": 4, "last": -1, "bottom": -1}
 # Something in a list on screen: "open the first video", "play the b99 video".
 _ITEM = re.compile(rf"(?:(?:please|now|just) )?(?:open|play|watch|start|click|tap|select|choose|show me|go to|read)(?: on)? the (?:(?P<place>{'|'.join(_PLACES)}) )?(?:[\w'’&-]+ ){{0,6}}?"
-                   r"(?:one|video|short|clip|result|link|song|track|post|article|story|item|product|listing|email|message|picture|image|photo)(?: (?:here|there|on (?:the |this )?(?:screen|page|list)))?[.!?]*", re.IGNORECASE)
-_ITEM_THAT = re.compile(r"(?:(?:please|now|just) )?(?:open|play|watch|start|show me|go to|read) the (?:[\w'’&-]+ ){0,4}?(?:one|video|short|clip|result|link|song|track|post|article|story|item|product|listing|email|message|picture|image|photo)"
+                   r"(?:one|video|short|clip|result|link|song|track|post|article|story|item|product|listing|email|message|picture|image|photo|file|folder|document)(?: (?:here|there|on (?:the |this )?(?:screen|page|list)))?[.!?]*", re.IGNORECASE)
+_ITEM_THAT = re.compile(r"(?:(?:please|now|just) )?(?:open|play|watch|start|show me|go to|read) the (?:[\w'’&-]+ ){0,4}?(?:one|video|short|clip|result|link|song|track|post|article|story|item|product|listing|email|message|picture|image|photo|file|folder|document)"
                         r" (?:with|of|about|showing|from|by|where|that|in|at|on|under|below|above|next to) .+", re.IGNORECASE)
 # Answers to a question about what was meant.
 _CANCEL = re.compile(r"(?:no(?:pe|thing| thanks| thank you)?|nah|cancel(?: (?:it|that|this))?|never ?mind|stop(?: it| that)?|forget (?:it|that|about it)|leave it|none(?: of (?:these|those|them))?"
@@ -1159,7 +1255,7 @@ def fits(text: str, option: str) -> bool:
 
 _USUAL_WORDS = set("open launch start go to visit search for google youtube type write enter work out click press the a an my in on it as this save and settings".split())
 _VAGUE_WORDS = set("open launch start run go to the a an my up and then please i want need can you could me for some in on with using use get do have is are new window tab page look at see show "
-                   "browse browser internet web online surf website websites site sites search engine something anything things stuff google chrome microsoft edge mozilla firefox brave bing duckduckgo com www".split())
+                   "browse browser internet web online surf website websites site sites search engine something anything thing things stuff google chrome microsoft edge mozilla firefox brave bing duckduckgo com www".split())
 _BARE = re.compile(rf"open (?:my |the |a )?(?:{sites.BROWSER}|(?:web )?browser|google|bing|duckduckgo|(?:www\.)?(?:google|bing)\.com)(?: in (?:{sites.BROWSER}))?", re.IGNORECASE)
 
 

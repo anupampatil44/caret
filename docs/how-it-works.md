@@ -142,10 +142,11 @@ Caret takes a screenshot of the canvas to find an empty part, and draws there. I
 The request is `open davinci`, and no app or site on this PC has that name.
 
 1. **Is the word safe to send?** `lookup.py` allows only a short name, and blocks anything that looks like a file, an address, a number or something private. The [full rules](privacy-and-safety.md#web-help) are on the privacy page.
-2. **One search.** Caret sends that one word to Parallel, or to Google if you chose it, and shows **Searching the web for “davinci”**.
-3. **One question.** The language model reads the results and suggests a question with up to three answers.
-4. **Checks.** Answers based on the web may only open or search for something. An answer containing an address or file you didn't write is dropped.
-5. **You choose.** You can pick an answer or type your own. Typing `gmail` after `open my email in chrome` opens Gmail in Chrome, and typing a new request replaces the old one. Your answer then runs like any other step, with the same checks and approvals, because saying what you meant isn't permission. If you describe the name instead, as in `the video editor`, Caret looks up `davinci video editor` the same way and asks once more. It never asks more than twice, so it can't go round in circles, and it opens your browser only when you choose or ask for a search.
+2. **This PC first.** Caret looks for that word in the folder you have open, in your Desktop, Documents, Downloads, Pictures, Music and Videos folders, and in the window in front, then takes a screenshot of that window. A single match in the open folder opens. Otherwise it shows you what might fit and asks. After a screenshot, both models have to agree before it asks, or `open davinci` gets you "Do you mean **Close**?".
+3. **One search.** If nothing fits, Caret sends that one word to Parallel, or to Google if you chose it, and shows **Searching the web for “davinci”**.
+4. **One question.** The language model reads the results and suggests a question with up to three answers.
+5. **Checks.** Answers based on the web may only open or search for something. An answer containing an address or file you didn't write is dropped.
+6. **You choose.** You can pick an answer or type your own. Typing `gmail` after `open my email in chrome` opens Gmail in Chrome, and typing a new request replaces the old one. Your answer then runs like any other step, with the same checks and approvals, because saying what you meant isn't permission. If you say where it is, as in `in downloads`, Caret looks there and doesn't search again. If you describe the name instead, as in `the video editor`, Caret looks up `davinci video editor` the same way and asks once more. It never asks more than twice, so it can't go round in circles, and it opens your browser only when you choose or ask for a search.
 
 ![Caret asking what you meant by davinci](images/question.png)
 

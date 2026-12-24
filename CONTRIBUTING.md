@@ -73,7 +73,7 @@ This makes `dist\Caret-Setup-<version>.exe` and checks that the packaged app sta
 
 1. Change the version in `src/caret/__init__.py`.
 2. Add it to `CHANGELOG.md`, and write `docs/release-notes-<version>.md`.
-3. Push a matching tag, such as `v1.1.0`.
+3. Push a matching tag, such as `v1.1.1`.
 
 GitHub Actions then runs the tests, builds the installer and publishes it with those notes and a `SHA256.txt`.
 
