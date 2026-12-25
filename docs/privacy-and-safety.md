@@ -148,7 +148,7 @@ Everything except a [Hugging Face token](#your-hugging-face-token) is in `%LOCAL
 | --- | --- |
 | `settings.json` | Settings, app permissions, how Caret read your notes, and offers you said no to |
 | `memory.txt` | Notes you wrote, and useful findings Caret kept for next time, as plain text |
-| `history.jsonl` | Each request as you typed it, its steps, result and time, and the graphics card or processor used |
+| `history.jsonl` | Each request as you typed or said it, its steps, result and time, and the graphics card or processor used |
 | `models.json` | Which models you chose |
 | `models\`, `runtime\` | The AI models and the program that runs them |
 | `speech\` | The speech model. Recordings are not kept here |

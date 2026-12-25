@@ -1,6 +1,6 @@
 # How Caret works
 
-This page follows one request from the moment you press Enter until it's done, and names the code behind each part. All files are in [`src/caret`](../src/caret).
+This page follows one request from the moment you press Enter, or finish speaking, until it's done, and names the code behind each part. All files are in [`src/caret`](../src/caret).
 
 The main idea: **the AI models only suggest, and ordinary code decides.** That code chooses what is allowed, asks you when it should, does the work, and checks the result.
 
@@ -9,6 +9,8 @@ The main idea: **the AI models only suggest, and ordinary code decides.** That c
 ```mermaid
 flowchart TB
   You(["You"]) --> App["<b>app.py</b> and web/<br/>the bar, windows, shortcuts and tray"]
+  App --> Listen["<b>listen.py</b><br/>speech, on this PC"]
+  Listen --> App
   App --> Agent["<b>agent.py</b><br/>runs the task: steps, permissions, approvals, questions"]
 
   subgraph Think["Suggests, and never acts"]
@@ -47,13 +49,15 @@ The request is `open Notepad, write buy milk and save it as shopping`.
 
 **4. It checks that it may use Notepad.** The first time, you see **Let Caret use Notepad?** with *Allow once*, *Always allow* and *No*. Some apps are never allowed, whatever you choose. In [super user mode](privacy-and-safety.md#super-user-mode), this question and the approvals below are skipped. *(`agent.py`, `store.py`)*
 
-**5. It types.** If Notepad reopened an old note, Caret starts a new tab instead of adding to it. It checks that the words really came from you, types them with real key presses, reads them back, and tries once more, slower, if a letter went wrong. If another window comes to the front, it stops typing. *(`hands.py`)*
+**5. It types.** Caret brings Notepad forward and gives it the keyboard, so you don't have to click into it first. If Notepad reopened an old note, Caret starts a new tab instead of adding to it. It checks that the words really came from you, types them with real key presses, reads them back, and tries once more, slower, if a letter went wrong. If another window comes to the front, it stops typing. *(`hands.py`)*
 
 **6. It saves.** Caret refuses if Documents already has something with that name. Otherwise it opens Notepad's own Save window, enters the full path, and then checks that the file is really there. *(`agent.py`)*
 
-**7. It tells you and writes it down.** The card says what happened, and **Activity** keeps the request, each step and how long it took. *(`app.py`, `store.py`)*
+**7. It tells you and writes it down.** The card on the side says what happened and a short summary, and you can ask for the next step there. **Activity** keeps the request, each step and how long it took. **Clear** forgets that sitting. *(`app.py`, `store.py`)*
 
 You can press `Alt+Shift+Backspace` at any point. Caret checks for that between actions, after each answer from a model, and while it waits for a window. An action that has already started, such as typing a line or moving a file, finishes first. Stop then puts Caret away, so the PC is free again. If Page Down does not move a page, Caret scrolls with the mouse wheel over that page.
+
+If you say `go to the LinkedIn tab`, Caret switches to that open window instead of opening it again. A misheard name is matched against apps and windows already on this PC before Caret asks.
 
 ## When it does need a model
 

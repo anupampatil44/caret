@@ -26,7 +26,7 @@ Open Caret and choose **Try again**. It carries on from where it stopped. The mo
 
 ### Can I use it on a PC without internet?
 
-Setup needs the internet once. After that, everything works offline except web help, looking up models, and opening websites.
+Setup needs the internet once. The first time you use the mic, Caret also downloads a speech model. After that, everything works offline except web help, looking up models, and opening websites.
 
 ### How do I update or remove it?
 
@@ -69,9 +69,25 @@ It wasn't sure, and it does nothing when it isn't sure. These help:
 
 You were using another app, so Caret left the keyboard there. Click the box or press your Caret shortcut, then type.
 
+### How do I speak a request?
+
+Turn on **Settings > Voice input**. Opening the bar with the shortcut starts listening if **Mic on when the bar opens** is on. Speak, and the words appear in the bar. Pause for 2 seconds, or press Enter. While it is listening, the mic button becomes **Stop listening**. The first use downloads a speech model. You can change that model on the **Models** page. **Stop listening when I type** decides whether typing cancels the mic. Windows may also ask for microphone permission. The recording stays in memory only until Caret has the words.
+
 ### The mic does nothing
 
-Turn on **Settings > Voice input**. Opening the bar with the shortcut starts listening. Speak, and the words appear in the bar. Pause for 2 seconds, or press Enter. The first use downloads a speech model. You can change that model on the **Models** page. **Stop listening when I type** decides whether typing cancels the mic. Windows may also ask for microphone permission. The recording stays in memory only until Caret has the words.
+Check **Settings > Voice input**, and that the mic on the bar is on. Windows may also need to allow the microphone. If the first download failed, open the bar and try the mic again.
+
+### How do follow-ups work?
+
+After a task, the card on the side stays. Ask for the next step there, by typing or speaking. **Clear** forgets that sitting. **Activity** still keeps the tasks you already ran, until you delete history.
+
+### A question appeared. Can I answer by voice?
+
+Yes, if the mic is on. You can pick Yes or No, or say or type a more specific answer.
+
+### Scroll did nothing
+
+Caret first sends Page Down or Page Up. If the page does not move, as on Spotify, it scrolls with the mouse wheel over that page. Clicking into the window first is not needed: Caret brings it forward and gives the page the keyboard.
 
 ### It got stuck partway
 
@@ -133,13 +149,13 @@ No. During a task, it may take a single screenshot of the window you're working 
 
 ### What does it remember?
 
-Your settings, the notes you write or agree to in **Settings > Memory**, and a history of what you asked. Notes are never sent to a web search. [Here is where it's kept and how to delete it](privacy-and-safety.md#what-is-stored-and-where).
+Your settings, the notes in **Settings > Memory**, and a history of what you asked. Memory keeps what you write and useful findings, such as which calendar you use. It is not a log of every task. Notes are never sent to a web search. [Here is where it's kept and how to delete it](privacy-and-safety.md#what-is-stored-and-where).
 
 ## Reporting a problem
 
 [Open an issue](https://github.com/anupampatil44/caret/issues) with:
 
-- what you typed, and what happened instead;
+- what you typed or said, and what happened instead;
 - your Windows version, and your graphics card if it's about speed;
 - anything useful from `caret.log`. Paste `%LOCALAPPDATA%\Caret` into File Explorer to find it.
 
