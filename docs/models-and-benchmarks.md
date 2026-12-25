@@ -2,7 +2,7 @@
 
 Which models Caret uses, what they were compared with, how well they did, and how to try your own.
 
-**In short:** the recommended pair is OneJev 1.6 4B for clicks and Gemma 4 E2B for language. OneJev was clearly the most accurate at clicking. The language models were much closer, and Gemma was chosen because it's lighter, not because it scored highest. Speech uses Parakeet TDT 0.6B, with Parakeet CTC 110M as the smaller option.
+**In short:** the recommended pair is OneJev 1.6 4B for clicks and Gemma 4 E2B for language. OneJev is a local Jev decision model, and it is the one that picks the click. It was clearly the most accurate at that. The language models were much closer, and Gemma was chosen because it's lighter, not because it scored highest. Speech uses Parakeet TDT 0.6B, with Parakeet CTC 110M as the smaller option.
 
 ## How to read these numbers
 

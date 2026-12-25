@@ -4,9 +4,9 @@
 
 # Caret
 
-**A computer-use harness that runs on your own PC, not on someone's API.**<br>
-Type or speak what you want done. A small language model works out the steps, a decision model picks what to click, and plain Python keeps them both in line.<br>
-No account, API key or subscription.
+**A language model plans. Jev picks the click.**<br>
+Type or speak what you want done. A small language model works out the steps, OneJev chooses from buttons that are really there, and plain Python keeps them both in line.<br>
+The models run on your PC. No account, API key or subscription.
 
 [![Build](https://github.com/anupampatil44/caret/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/anupampatil44/caret/actions/workflows/build.yml)
 [![Latest release](https://img.shields.io/github/v/release/anupampatil44/caret?color=0b6b63)](https://github.com/anupampatil44/caret/releases/latest)
@@ -16,7 +16,7 @@ No account, API key or subscription.
 
 <a href="https://github.com/anupampatil44/caret/releases/latest"><img src="https://img.shields.io/badge/Download_for_Windows-0b6b63?style=for-the-badge" height="40" alt="Download for Windows"></a>
 
-[Local or API?](#local-instead-of-an-api) · [Why?](#why-does-this-exist) · [Quick start](#quick-start) · [What to say](#things-to-say) · [How it works](#how-it-works) · [Privacy](#what-leaves-your-pc) · [Results](#how-well-it-works) · [FAQ](docs/faq.md)
+[How it clicks](#jev-picks-the-click) · [Why?](#why-does-this-exist) · [Quick start](#quick-start) · [What to say](#things-to-say) · [How it works](#how-it-works) · [Privacy](#what-leaves-your-pc) · [Results](#how-well-it-works) · [FAQ](docs/faq.md)
 
 <img src="docs/images/snowman.gif" width="830" alt="Someone types “open paint, pick a colour like a carrot and draw a snowman in a car” into Caret's bar. Paint opens, orange is selected, and the pointer draws a snowman sitting in a car, line by line. A small card then says “Used Orange. Drew a snowman in a car. I made this one up, so it may look rough.”">
 
@@ -24,27 +24,30 @@ No account, API key or subscription.
 
 </div>
 
-## Local instead of an API
+## Jev picks the click
 
-Most AI that uses a computer sends a screenshot to a big model in the cloud, gets back a click, and repeats. The newest ones skip the wait and stream your screen instead. Caret does neither. It splits the job between two small models on your PC. Neither is very clever, so each gets one narrow job and ordinary code checks the answers.
+Most computer-use agents give one planner the screen and ask it to write the next click. [Skydive](https://openai.com/index/meet-skydive/) does that with OpenAI's model. [Freefall](https://github.com/walidboulanouar/freefall) does it with any model you pick, including a local one through Ollama, LM Studio or vLLM. A decision model, which can be Jev, then answers short questions such as whether a step is done or risky. The planner still writes the click.
 
-| | The usual API way | Caret |
+Caret splits the job the other way. A small language model works out the steps. OneJev, a local Jev model, picks from a list of buttons and fields that are really there. Ordinary Python checks both. Neither model is very clever, so each gets one narrow job.
+
+| | A planner that watches the screen | Caret |
 | --- | --- | --- |
-| **What the AI sees** | Screenshots or live video of your screen, sent to the cloud | The names of buttons and fields, and [a screenshot](#does-it-use-screenshots) when names aren't enough. Both stay on your PC |
-| **How it picks a click** | One big model works out where to click | A decision model picks from a list of what's really there, so it can't invent a button |
-| **What it costs** | A subscription, or a bill per use | Electricity |
-| **Without internet** | Stops | Keeps working, apart from websites and looking up unknown names |
-| **How clever it is** | Much cleverer | Fine with short, clear tasks. Easily confused by the rest |
+| **What the planner sees** | Streamed frames of the screen, sent to the model you pick. That model can be in the cloud or on your own machine | The names of buttons and fields, and [a screenshot](#does-it-use-screenshots) when names aren't enough. Both stay on your PC |
+| **How it picks a click** | The planner writes a click, sometimes at a pixel or a numbered control | OneJev picks from a list of what's really there, so it can't invent a button |
+| **Local** | Possible. You run a vision model yourself, and keep speech and the decision model local too | The models come with Caret. No extra server |
+| **What it costs** | Your model usage, or electricity with a local model | Electricity |
+| **Without internet** | A local model can keep working | Keeps working, apart from websites and looking up unknown names |
+| **How clever it is** | As clever as the model you pick | Fine with short, clear tasks. Easily confused by the rest |
 
-If you want the cleverest one, use an API. I wanted one that's free to run and keeps my screen to itself.
+If you want the cleverest one, use a big planner. I wanted a small Jev model to do the clicking.
 
 ## Why does this exist?
 
 I was bored.
 
-I saw OpenAI's [Skydive](https://openai.com/index/meet-skydive/) and thought it was very cool. Then I saw [Freefall](https://github.com/walidboulanouar/freefall), an open-source version of the idea that works with any model. Also cool. I just didn't want a subscription or an API bill for asking my PC to open Notepad, so I wanted to see how far small local models could get.
+I saw OpenAI's [Skydive](https://openai.com/index/meet-skydive/) and thought it was very cool. Then I saw [Freefall](https://github.com/walidboulanouar/freefall), an open-source version of the idea that works with any model, including a local one. Also cool. I wanted to try a different split: a small language model plans, and a Jev model picks the click from buttons that are actually there.
 
-They're fast because they watch your screen as it changes. Skydive sends a [live video of your whole desktop](https://openai.com/index/meet-skydive/) to OpenAI's model, and Freefall streams your screen to the model you pick. No stopping for a screenshot after every click. Doing that with small models on my laptop seemed optimistic, so Caret reads the list of buttons and takes a single screenshot when it needs one. It's slower, and it can't follow a game or a video as it plays, but nothing on your screen has to leave the room.
+They're fast because they watch your screen as it changes. Skydive sends a [live video of your whole desktop](https://openai.com/index/meet-skydive/) to OpenAI's model, and Freefall streams your screen to the model you pick. No stopping for a screenshot after every click. Doing that with small models on my laptop seemed optimistic, so Caret reads the list of buttons and takes a single screenshot when it needs one. It's slower, and it can't follow a game or a video as it plays.
 
 It's Windows only because that's what I use (I like gaming, but I work full time and I'm usually too tired to play, so at least the graphics card gets some use).
 
@@ -110,7 +113,7 @@ There are two small models and a lot of ordinary Python.
 | Part | What it does |
 | --- | --- |
 | **Language model** (Gemma 4 E2B) | Turns loose wording into steps. `jot down buy milk` becomes `open Notepad`, then `write buy milk`. Inside an app, it suggests what to try next. It also looks at screenshots, answers questions about the window, and makes up drawings |
-| **Decision model** (OneJev 1.6 4B) | Picks which button or field to use from a list, and says when a step is finished |
+| **Decision model** (OneJev 1.6 4B) | A local Jev model. Picks which button or field to use from a list, and says when a step is finished |
 | **Python** | Runs the show. It checks what the models say, asks you when it should, does the clicking and typing, and checks the result |
 
 ```mermaid
@@ -132,7 +135,7 @@ The two models never talk to each other, and neither can click anything. Everyth
 
 ### Why two models?
 
-A language model answers by writing, so if you ask it which button to press, it can make one up. The decision model only does multiple choice: it gets a lettered list of what's on screen, and can only answer with a letter.
+A language model answers by writing, so if you ask it which button to press, it can make one up. OneJev only does multiple choice: it gets a lettered list of what's on screen, and can only answer with a letter.
 
 It's also better at it. In [my tests](docs/models-and-benchmarks.md#choosing-what-to-click), the decision model picked the right control 22 times out of 24. A small chat model got 13.
 
@@ -318,7 +321,7 @@ I'm marking my own homework here. These are small tests, written for this projec
 
 ## Thanks
 
-To [Skydive](https://openai.com/index/meet-skydive/) and [Freefall](https://github.com/walidboulanouar/freefall) for the idea. Caret isn't connected to either. If you want Mac or Linux, or bigger models, try Freefall. And to [llama.cpp](https://github.com/ggml-org/llama.cpp) and the people who made the models, who did the hard part.
+To [Skydive](https://openai.com/index/meet-skydive/) and [Freefall](https://github.com/walidboulanouar/freefall) for the idea. Caret isn't connected to either. If you want Mac or Linux, a bigger planner, or a model that watches the screen as it changes, try Freefall. It can run locally too. Windows and Linux there are still a preview. And to [llama.cpp](https://github.com/ggml-org/llama.cpp) and the people who made the models, who did the hard part.
 
 ## License
 

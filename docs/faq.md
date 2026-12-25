@@ -4,6 +4,7 @@
 - [Using Caret](#using-caret)
 - [Speed and models](#speed-and-models)
 - [Privacy](#privacy)
+- [Other agents](#other-agents)
 - [Reporting a problem](#reporting-a-problem)
 
 ## Installing
@@ -150,6 +151,12 @@ No. During a task, it may take a single screenshot of the window you're working 
 ### What does it remember?
 
 Your settings, the notes in **Settings > Memory**, and a history of what you asked. Memory keeps what you write and useful findings, such as which calendar you use. It is not a log of every task. Notes are never sent to a web search. [Here is where it's kept and how to delete it](privacy-and-safety.md#what-is-stored-and-where).
+
+## Other agents
+
+### How is this different from Freefall?
+
+[Freefall](https://github.com/walidboulanouar/freefall) gives one planner the screen and asks it to write the next click. That planner can be a cloud model or a local one through Ollama, LM Studio or vLLM. A decision model, which can be Jev, answers short questions such as whether a step is done or risky. Caret uses OneJev, a local Jev model, to pick the click itself, from a list of buttons that are really there. Freefall's full app is on Mac. Its Windows and Linux builds are a preview. Caret is a Windows app, and it ships its own models.
 
 ## Reporting a problem
 
