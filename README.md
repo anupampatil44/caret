@@ -5,7 +5,7 @@
 # Caret
 
 **A computer-use harness that runs on your own PC, not on someone's API.**<br>
-Type what you want done. A small language model works out the steps, a decision model picks what to click, and plain Python keeps them both in line.<br>
+Type or speak what you want done. A small language model works out the steps, a decision model picks what to click, and plain Python keeps them both in line.<br>
 No account, API key or subscription.
 
 [![Build](https://github.com/anupampatil44/caret/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/anupampatil44/caret/actions/workflows/build.yml)
@@ -50,7 +50,7 @@ It's Windows only because that's what I use (I like gaming, but I work full time
 
 ### Why "Caret"?
 
-A caret is the blinking line where your typing goes, and typing is how you use this. It's also the `^` in the logo. And it's Latin for "it lacks", which is fair for models this small.
+A caret is the blinking line where your typing goes, and typing or speaking is how you use this. It's also the `^` in the logo. And it's Latin for "it lacks", which is fair for models this small.
 
 (Not carrot, although it does know what colour those are.)
 
@@ -68,6 +68,7 @@ Probably not very actively. I vibe-coded it for fun, as a proof of concept. If y
 - Asks what you meant when it isn't sure. Pick an answer or type your own.
 - Thinks for a moment on a bigger request, shows that thought, and asks before acting when the request is unclear.
 - Lets you speak a request into the bar. The words appear as you talk, and a 2 second pause runs them. The recording stays in memory only until then.
+- After a task, keeps a card on the side so you can ask for the next step there. **Clear** forgets that sitting.
 - Suggests real buttons when it gets lost inside an app, so you don't have to work out what they're called.
 - Finds your files by roughly what they're called. `open my resume` opens `Anupam_s_Resume.pdf` when that folder is in front of you, and asks first when it isn't.
 - [Looks things up](#when-it-doesnt-know-something) on the web when nothing on your PC fits, and the model on your PC reads the results.
@@ -149,7 +150,7 @@ The models suggest, the Python decides, and a lot of requests never reach a mode
 
 ```mermaid
 flowchart TD
-  A["You type a request"] --> B{"Does Caret know<br/>this wording?"}
+  A["You type or speak a request"] --> B{"Does Caret know<br/>this wording?"}
   B -->|yes| E["One or more steps"]
   B -->|no| C["Language model suggests steps.<br/>It also knows which window is in front<br/>and what you just did"]
   C --> D{"Do the steps match<br/>what you asked?"}
@@ -240,6 +241,7 @@ There is no telemetry. Your screen, your files and your history are never sent a
 | When | What is sent | Where |
 | --- | --- | --- |
 | First run | A download request | GitHub and Hugging Face |
+| You use the mic, the first time | A download request for the speech model | GitHub |
 | You look up or download another model | The model's name, and your token if you added one and the model has terms to accept | Hugging Face |
 | **You name something Caret doesn't know** | **That name, without asking first** | **Parallel, or Google if you chose it. Nothing if web help is off** |
 | You describe that name in your own words, such as `the video editor` | The name and your description, without asking first | The same service. Nothing if web help is off |
@@ -257,8 +259,11 @@ Every site and service you reach also sees your IP address.
 | --- | --- | --- |
 | Choosing what to click | [OneJev 1.6 4B](https://huggingface.co/mradermacher/OneJev1.6-4B-GGUF), 2.7 GB | [OneJev 1.6 0.8B](https://huggingface.co/mradermacher/OneJev1.6-0.8B-GGUF), 0.8 GB |
 | Understanding requests | [Gemma 4 E2B](https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF), 3.1 GB | [Qwen3.5 2B](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF), 1.3 GB |
+| Turning speech into words | Parakeet TDT 0.6B, about 460 MB | Parakeet CTC 110M, about 100 MB |
 
 Gemma also needs a 1 GB add-on to look at screenshots. It uses the graphics card if there's room, as on my 8 GB one, where a look takes under a second. Otherwise it uses the processor, which takes about 3 seconds. The smaller Qwen model can't look at all, so with that one Caret goes by names and text.
+
+The speech model is downloaded the first time you use the mic, and you can change it on the **Models** page. Speech is recognised on this PC. The recording is never saved.
 
 You don't need a graphics card, but it helps. On my laptop:
 
@@ -291,7 +296,8 @@ I'm marking my own homework here. These are small tests, written for this projec
 
 ### Known limits
 
-- It understands English only.
+- It understands English only, including speech.
+- Speech is one short request at a time, not a long dictation.
 - Games and some older apps have no buttons it can read. It can tell you what it sees there, but not click on it.
 - Answers come from a small model. It can miss something or get it wrong, so check anything that matters.
 - It has 19 simple drawings built in, such as a duck or a car, and can put them side by side. Anything else is a rough sketch, sometimes a very abstract one. "Add more detail" adds things from the same list, and its taste is questionable: it once parked a boat above a car.

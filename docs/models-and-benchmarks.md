@@ -2,7 +2,7 @@
 
 Which models Caret uses, what they were compared with, how well they did, and how to try your own.
 
-**In short:** the recommended pair is OneJev 1.6 4B for clicks and Gemma 4 E2B for language. OneJev was clearly the most accurate at clicking. The language models were much closer, and Gemma was chosen because it's lighter, not because it scored highest.
+**In short:** the recommended pair is OneJev 1.6 4B for clicks and Gemma 4 E2B for language. OneJev was clearly the most accurate at clicking. The language models were much closer, and Gemma was chosen because it's lighter, not because it scored highest. Speech uses Parakeet TDT 0.6B, with Parakeet CTC 110M as the smaller option.
 
 ## How to read these numbers
 
@@ -91,6 +91,17 @@ The two it still misses are switching Calculator to standard and to scientific m
 The laptop's built-in Intel graphics took about 12 s per click, slower than its processor, so Caret skips built-in graphics.
 
 Caret starts loading the models when you open the bar, and unloads them after 3 minutes without use, or after about 30 seconds if you close the bar without asking for anything. **Models > Free memory now** unloads them at once. Many requests need no model at all: see [How Caret works](how-it-works.md).
+
+## Speech models
+
+The first time you use the mic, Caret downloads a speech model from the sherpa-onnx project. Recognition stays on this PC.
+
+| Model | Size | Use |
+| --- | --- | --- |
+| **Parakeet TDT 0.6B** (recommended) | about 460 MB | The more accurate English model |
+| **Parakeet CTC 110M** (smaller) | about 100 MB | Faster, and makes more mistakes |
+
+Change it on the **Models** page. The recording stays in memory only until Caret has the words.
 
 ## Using another model
 

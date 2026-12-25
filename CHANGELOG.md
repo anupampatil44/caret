@@ -2,7 +2,8 @@
 
 ## 1.2.0 (December 2026)
 
-- Speak a request into the bar. Speech is recognised on this PC, and Enter still runs it.
+- Speak a request into the bar. The words appear as you talk, and a 2 second pause runs them. Speech is recognised on this PC.
+- After a task, the card on the side stays, so you can ask for the next step there. **Clear** forgets that sitting.
 - Bigger requests get a short thought on the card, and a question first when the request is unclear.
 - After opening an app, Caret keeps the rest of the request as the job in that app.
 - A menu can be used again after the screen changes.
