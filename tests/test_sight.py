@@ -102,7 +102,7 @@ def test_in_a_browser_only_the_page_gets_numbers():
 
 def test_an_icon_is_only_looked_at_once(monkeypatch):
     asked = []
-    model = type("Model", (), {"write": lambda _, messages, shape, picture=b"": asked.append(picture) or '{"icon": "gear"}'})()
+    model = type("Model", (), {"write": lambda _, messages, shape, most=500, picture=b"", think=False, **options: asked.append(picture) or '{"icon": "gear"}'})()
     monkeypatch.setattr(sight, "_icons", {})
     assert [sight.icon(model, WINDOW, CONTROLS[-1]) for _ in range(2)] == ["gear", "gear"] and len(asked) == 1
 
@@ -121,7 +121,7 @@ def test_an_icon_is_matched_by_what_it_shows():
 
 def test_an_answer_uses_the_picture_too():
     class Looking:
-        def write(self, messages, shape, picture=b""):
+        def write(self, messages, shape, most=500, picture=b"", think=False, **options):
             assert picture == b"png" and "The picture shows the same window" in messages[-1]["content"]
             return json.dumps({"answer": "A red car."})
     assert planner.answer(Looking(), "what am i looking at", "Photos", [], b"png") == "A red car."

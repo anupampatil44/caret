@@ -73,6 +73,7 @@ function runRow(app, run) {
 
 function activityPage(app) {
   const { state } = app;
+  const askDelete = (confirmDelete) => { app.set({ confirmDelete }); document.querySelector(confirmDelete ? "[data-key=delete-cancel]" : "[data-key=delete]").focus(); };
   const results = h("div", { class: "panel" });
   function draw() {
     const query = state.search.toLowerCase();
@@ -84,7 +85,11 @@ function activityPage(app) {
   draw();
   return [
     pageHead("Activity", "Everything Caret has done. This list is kept only on this PC.",
-      button("Export", { iconName: "export", onClick: async () => app.set(await app.api.export_history()), disabled: !state.runs.length })),
+      h("div", { class: "row-buttons" },
+        button("Export", { iconName: "export", onClick: async () => app.set(await app.api.export_history()), disabled: !state.runs.length, focusKey: "export" }),
+        button("Delete", { kind: "danger", onClick: () => askDelete(true), disabled: !state.runs.length, focusKey: "delete" }))),
+    state.confirmDelete && state.runs.length > 0 && confirmBox("delete", "Delete your history?", "Delete", h("p", null, "This removes every task in Activity, and the follow-ups from this sitting. You can't undo it."),
+      () => askDelete(false), () => { app.set({ confirmDelete: false }); app.api.delete_history(); }),
     state.note && (state.noteBad ? notice("error", "alert", state.note, "Check that the folder is there and has room, then try again.")
       : notice("private", "check", state.note, "Each entry carries a fingerprint of the one before, so edits show.")),
     h("div", { class: "toolbar" }, searchBox("Search tasks and apps", state.search, (value) => { state.search = value; draw(); }),
@@ -182,13 +187,14 @@ function confirmBox(key, title, yes, text, cancel, confirm) {
 function modelsPage(app) {
   const { state } = app;
   return [
-    pageHead("Models", "Caret uses two models, and you can change both. They always run on this PC."),
+    pageHead("Models", "Caret uses these models, and you can change them. They always run on this PC."),
     jobNotice(app),
     state.checked && !state.job && (state.checked.good
       ? notice("private", "check", `Now using ${state.checked.name}`, `It got ${state.checked.right} of ${state.checked.total} quick questions right, ${state.checked.seconds} s each. That only shows it works, not that it's as good as the recommended model.`)
       : notice("warn", "alert", `${state.checked.name} did badly`, `It got ${state.checked.right} of ${state.checked.total} quick questions right, so Caret kept your current model.`, button("Use it anyway", { onClick: () => app.api.keep_model() }))),
     modelGroup(app, "decide", "Decision model", "Chooses what to click. Use a System One model."),
     modelGroup(app, "write", "Language model", "Works out what you mean and turns it into steps. Use any chat model."),
+    speechGroup(app),
     group("Memory", row(state.loaded ? "Models are loaded" : "Models aren't loaded", state.loaded
       ? `They hold about ${(state.loaded.size / 1e9).toFixed(1)} GB on ${state.loaded.on === "the processor" ? "this PC's memory" : state.loaded.on}. Caret frees it after 3 minutes without a task.`
       : "They use no memory now. Caret loads them when you open the bar, which takes a few seconds.",
@@ -198,6 +204,20 @@ function modelsPage(app) {
     state.connected && group("Hugging Face", row("Token connected", "Used only for models that ask you to accept terms. Windows Credential Manager keeps it on this PC.",
       button("Remove", { kind: "danger", disabled: !!state.job, onClick: () => app.api.disconnect(), focusKey: "disconnect" }))),
   ];
+}
+
+function speechGroup(app) {
+  const { state } = app;
+  const about = {
+    recommended: "Recommended. The most accurate English speech model Caret ships with.",
+    smaller: "Smaller and faster, but makes more mistakes.",
+  };
+  return group("Speech model", h("p", { class: "group-note" }, "Turns what you say into words. The recording stays in memory only until that's done."),
+    ...(state.speeches || []).map((model) => row(model.name, `${about[model.kind]} ${(model.size / 1e6).toFixed(0)} MB, licence: ${model.license}.`,
+      h("div", { class: "row-buttons" },
+        model.here && button("Remove", { kind: "danger", onClick: () => app.api.remove_speech(model.id), disabled: !!state.job, focusKey: `speech-remove-${model.id}` }),
+        model.used && model.here ? h("span", { class: "status status-done" }, icon("check", 14), "In use")
+          : button(model.here ? "Use" : "Download", { onClick: () => app.api.use_speech(model.id), disabled: !!state.job, focusKey: `use-speech-${model.id}` })))));
 }
 
 function modelGroup(app, job, title, detail) {
@@ -313,15 +333,18 @@ function settingsPage(app) {
       row("Open Caret", "Works from any app. Click the keys to change them.", keyRecorder(app, "open_keys")),
       row("Stop everything", "Stops the current task at once. Click the keys to change them.", keyRecorder(app, "stop_keys")),
       row("Theme", null, themes),
-      startupRow(app)),
+      startupRow(app),
+      row("Voice input", "Speak a request into the bar. The words appear as you talk. A 2 second pause runs them. The recording stays in memory only until then.", toggle("Voice input", settings.voice_input, (value) => app.setting("voice_input", value), "voice")),
+      settings.voice_input && row("Mic on when the bar opens", "The mic button on the bar turns this on or off. Off lets you type, or keep quiet, until you turn it back on.", toggle("Mic on when the bar opens", settings.mic_on, (value) => app.setting("mic_on", value), "mic-on")),
+      settings.voice_input && row("Stop listening when I type", "If you start typing, Caret stops the mic so your words stay.", toggle("Stop listening when I type", settings.stop_on_type, (value) => app.setting("stop_on_type", value), "stop-on-type"))),
     group("Approvals",
       row("Ask before every step", settings.super_user ? "Has no effect while super user mode is on." : "Sending, buying, deleting, installing and signing in always need your approval.", toggle("Ask before every step", settings.every_step, (value) => app.setting("every_step", value), "every"))),
     memoryGroup(app),
     group("Privacy",
       row("Web help", webHelpNote(app), pick("Web help", [["parallel", "Parallel"], ["google", "Google"], ["off", "Off"]], settings.web_help, (value) => app.setting("web_help", value), "web-help")),
       settings.web_help !== "off" && row("Ask before searching", settings.super_user ? "Has no effect while super user mode is on." : "Shows you the words first, every time.", toggle("Ask before searching", settings.ask_search, (value) => app.setting("ask_search", value), "ask-search")),
-      row("Delete history", "Removes every saved task from this PC.", button("Delete", { kind: "danger", onClick: () => askDelete(true), disabled: !app.state.runs.length, focusKey: "delete" })),
-      app.state.confirmDelete && app.state.runs.length > 0 && confirmBox("delete", "Delete your history?", "Delete", h("p", null, "This removes every task in Activity. You can't undo it."),
+      row("Delete history", "Removes every saved task from this PC, and forgets this sitting's follow-ups.", button("Delete", { kind: "danger", onClick: () => askDelete(true), disabled: !app.state.runs.length, focusKey: "delete" })),
+      app.state.confirmDelete && app.state.runs.length > 0 && confirmBox("delete", "Delete your history?", "Delete", h("p", null, "This removes every task in Activity, and the follow-ups from this sitting. You can't undo it."),
         () => askDelete(false), () => { app.set({ confirmDelete: false }); app.api.delete_history(); })),
     h("p", { class: "version" }, `Caret ${app.state.version}`),
   ];
@@ -373,7 +396,7 @@ async function saveNotes(app) {
 
 function memoryGroup(app) {
   const { settings: { declined }, notes } = app.state;
-  return group("Memory", h("p", { class: "group-note" }, "Write what Caret should know, one note per line. Notes stay on this PC. They only help choose what to open, and never skip an approval."),
+  return group("Memory", h("p", { class: "group-note" }, "Notes Caret keeps for next time: what you write, and useful things it finds, such as which calendar you use. This is not a log of every task. Notes stay on this PC, and never skip an approval."),
     memoryBox(app),
     declined.length > 0 && row("Offers you said no to", "Caret won't ask about these again.", button("Ask me again", { onClick: () => app.setting("declined", []) })),
     row("Forget everything", "Removes every note from this PC.", button("Forget", { kind: "danger", disabled: !notes.text && !declined.length, onClick: () => { Object.assign(app.state, { draft: null, noteError: "" }); app.api.forget(); } })));

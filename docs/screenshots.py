@@ -42,6 +42,8 @@ STATE = {
     "notes": {"text": "\n".join(text for text, *_ in NOTES), "file": "", "lines": [{"text": text, "means": means, "problem": problem, "replaced": False} for text, means, problem in NOTES]},
     "models": [{"id": source.sha256, "job": job, "name": source.repo, "file": source.file, "size": source.size, "license": source.license, "used": source == models.DEFAULT[job], "here": True,
                 "kind": "recommended" if source == models.DEFAULT[job] else "smaller"} for job in models.DEFAULT for source in (models.DEFAULT[job], models.SMALLER[job])],
+    "speeches": [{"id": "parakeet-v2", "name": "Parakeet TDT 0.6B", "size": 482499464, "license": "cc-by-4.0", "kind": "recommended", "used": True, "here": True},
+                 {"id": "parakeet-110m", "name": "Parakeet CTC 110M", "size": 104337827, "license": "cc-by-4.0", "kind": "smaller", "used": False, "here": False}],
 }
 CARD_SHOWN = {"text": "unsloth/Qwen3.5-4B-GGUF", "name": "unsloth/Qwen3.5-4B-GGUF", "link": "", "maker": "unsloth", "madeFrom": "Qwen/Qwen3.5-4B", "parameters": 4205751296, "downloads": 2314043, "likes": 680,
               "updated": "2026-03-02", "license": "apache-2.0", "problem": "", "advice": "", "files": [{"id": "1", "file": "Qwen3.5-4B-Q4_K_M.gguf", "size": 2740937888, "room": CARD}]}

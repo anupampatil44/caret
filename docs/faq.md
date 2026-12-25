@@ -15,7 +15,7 @@ The installer isn't signed, because a signing certificate costs money. Choose **
 To check your download first, open PowerShell in your Downloads folder and run:
 
 ```powershell
-Get-FileHash Caret-Setup-1.1.1.exe
+Get-FileHash Caret-Setup-1.2.0.exe
 ```
 
 The result should match `SHA256.txt` on the [release page](https://github.com/anupampatil44/caret/releases/latest). Capital letters don't matter.
@@ -40,7 +40,7 @@ Another app may already use it. Open Caret from the Start menu or the tray and l
 
 ### It opens the wrong email, browser or app
 
-Tell it once. Open **Settings > Memory** and write a note such as `My email is Gmail. Open it in Chrome.`, or type `remember that my email is Gmail in Chrome` in the bar. The page shows what Caret understood, so you can reword a note it got wrong.
+Tell it once. Open **Settings > Memory** and write a note such as `My email is Gmail. Open it in Chrome.`, or type `remember that my email is Gmail in Chrome` in the bar. Caret also writes a note when it finds something useful, such as which calendar you use. The page shows what it understood, so you can reword or delete a note.
 
 ### How do I keep it running, or stop it?
 
@@ -69,9 +69,13 @@ It wasn't sure, and it does nothing when it isn't sure. These help:
 
 You were using another app, so Caret left the keyboard there. Click the box or press your Caret shortcut, then type.
 
+### The mic does nothing
+
+Turn on **Settings > Voice input**. Opening the bar with the shortcut starts listening. Speak, and the words appear in the bar. Pause for 2 seconds, or press Enter. The first use downloads a speech model. You can change that model on the **Models** page. **Stop listening when I type** decides whether typing cancels the mic. Windows may also ask for microphone permission. The recording stays in memory only until Caret has the words.
+
 ### It got stuck partway
 
-Caret asks what to do when nothing it tries changes the screen, or when one step takes more than 12 actions or 2 minutes. The card says what is done and what isn't. Pick one of the buttons it suggests, let it try again, choose **Show how online**, or choose **Stop here** and finish by hand.
+Caret asks what to do when nothing it tries changes the screen, or when one step takes more than 80 actions or 10 minutes. The card says what is done and what isn't. Pick one of the buttons it suggests, let it try again, choose **Show how online**, or choose **Stop here** and finish by hand. You can also press `Alt+Shift+Backspace` at any time: that stops the task and puts Caret away.
 
 ### How do I close it completely?
 

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from caret import account, actions, agent, app, apps, memory, runtime, store
+from caret import account, actions, agent, app, apps, listen, memory, runtime, store
 
 
 @pytest.fixture(autouse=True)
@@ -16,6 +16,7 @@ def own_settings(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "SETTINGS", tmp_path / "settings.json")
     monkeypatch.setattr(store, "HISTORY", tmp_path / "history.jsonl")
     monkeypatch.setattr(memory, "FILE", tmp_path / "memory.txt")
+    monkeypatch.setattr(listen, "FOLDER", tmp_path / "speech")
     monkeypatch.setattr(apps, "windows_default", lambda kind: None)
     monkeypatch.setattr(agent.screen, "folder", lambda window: None)
     monkeypatch.setattr(account, "NAME", f"CaretTest/{uuid.uuid4().hex}")  # a throwaway entry in Credential Manager
@@ -155,6 +156,7 @@ def open_page(windows, shortcuts, registry, monkeypatch, tmp_path):
     monkeypatch.setattr(app.Api, "_place", lambda self, shape, focus=True: setattr(self, "_shape", shape))  # no real window moves or takes the keyboard
     monkeypatch.setattr(app.Api, "hide_bar", lambda self: setattr(self, "_shape", "hidden"))
     monkeypatch.setattr(app.Api, "show_main", lambda self, page="": self._push(page=page))
+    store.save("voice_input", False)  # page tests type; the mic has its own test
     opened = []
 
     def start(bar: bool = False) -> Page:

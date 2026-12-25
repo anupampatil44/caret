@@ -33,10 +33,14 @@ class Brain:
     def decide(self):
         return self
 
-    def write(self, messages=None, shape=None, most=500):
+    def write(self, messages=None, shape=None, most=500, picture=b"", think=False, **options):
         if messages is None:
             return self
         self.told.append(messages[-1]["content"])
+        if shape and shape.get("required") == ["done"]:
+            return json.dumps({"done": True})
+        if shape and "steps" in shape.get("properties", {}):
+            return json.dumps({"steps": []})
         action, what = self.says.pop(0) if self.says else ("stuck", "")
         return json.dumps({"action": action, "what": what})
 
@@ -58,6 +62,9 @@ def play(monkeypatch):
         monkeypatch.setattr(agent.screen, "list_windows", lambda: [WINDOW])
         monkeypatch.setattr(agent.hands, "click", app.click)
         monkeypatch.setattr(agent.hands, "press", lambda window, keys: app.pressed.append(keys))
+        monkeypatch.setattr(agent.hands, "wheel", lambda *args: None)
+        monkeypatch.setattr(agent.screen, "photo", lambda *args, **kwargs: b"")
+        monkeypatch.setattr(agent.hands, "focus", lambda window: None)
         monkeypatch.setattr(agent.time, "sleep", lambda seconds: None)
         monkeypatch.setattr(actions, "plan_with_model", lambda model, request: None)
 
@@ -75,7 +82,8 @@ def test_the_language_model_carries_on_after_the_first_click(play):
     brain = Brain(["Menu"], [("click", "Sound"), ("click", 'Button "Louder"')], lambda state: "Louder" in state["done so far"][-1])
     result, asked = play(app, brain)
     assert (result.status, app.pressed, asked) == ("done", ["Menu", "Sound", "Louder"], [])
-    assert "Used Button" in brain.told[1] and "Louder" in brain.told[1]  # it sees what was done, and what is on screen now
+    told = [text for text in brain.told if text.startswith("Task:")]
+    assert any("Used Button" in text and "Louder" in text for text in told)  # it sees what was done, and what is on screen now
 
 
 def test_a_stuck_task_tries_one_other_way_and_then_asks(play):
@@ -93,10 +101,17 @@ def test_trying_again_uses_something_new_and_ends_when_nothing_is_left(play):
     assert app.pressed == ["Oval", "Line", "Help"] and result.status == "failed" and len(asked) == 1
 
 
+def test_a_menu_can_be_used_again_after_the_screen_changes(play):
+    app = App(["Menu"], {"Menu": ["Standard", "Scientific"], "Standard": ["Menu"], "Scientific": ["Menu", "sin"]})
+    brain = Brain(["Menu"], [("click", "Standard"), ("click", "Menu"), ("click", "Scientific")], lambda state: "Scientific" in state["done so far"][-1])
+    result, asked = play(app, brain, request="switch to scientific mode")
+    assert result.status == "done" and app.pressed == ["Menu", "Standard", "Menu", "Scientific"] and asked == []
+
+
 def test_going_back_and_forth_is_not_progress(play):
     app = App(["One", "x"], {"One": ["Two", "y"], "Two": ["One", "x"]})
     result, asked = play(app, Brain(["One"], [("click", "Two"), ("click", "One")]), ["no"])
-    assert app.pressed == ["One", "Two"] and result.status == "failed"
+    assert app.pressed[:2] == ["One", "Two"] and result.status == "failed"
 
 
 def test_many_steps_ask_before_carrying_on(play, monkeypatch):

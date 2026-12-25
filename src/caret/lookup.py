@@ -75,21 +75,43 @@ def everyday(task: str) -> bool:
 
 def look_up(words: str, service: str, stop: threading.Event) -> list[str]:
     """A few short results, or none if the service is blocked, slow or broken. `words` must have passed `sendable` or `everyday`."""
-    deadline, results = time.monotonic() + SECONDS, []
+    return pages(words, service, stop)[0]
+
+
+def pages(words: str, service: str, stop: threading.Event) -> tuple[list[str], list[str]]:
+    """Short result lines for the model, and the hosts those results named. Hosts stay out of the model's text."""
+    deadline, results, hosts = time.monotonic() + SECONDS, [], []
 
     def over() -> bool:
         return stop.is_set() or time.monotonic() > deadline
 
     def fetch() -> None:
         try:
-            results.extend({"parallel": _parallel, "google": _google}[service](words, over))
+            found, named = {"parallel": _parallel, "google": _google}[service](words, over)
+            results.extend(found)
+            hosts.extend(named)
         except Exception:  # a web service can fail in any way, and the user gets a plain question instead
             log.warning("web search failed", exc_info=True)
     worker = threading.Thread(target=fetch, daemon=True)
     worker.start()
     while worker.is_alive() and not over():
         worker.join(0.1)
-    return [] if worker.is_alive() else tidy(results)
+    return ([], []) if worker.is_alive() else (tidy(results), list(dict.fromkeys(hosts))[:8])
+
+
+def official(name: str, hosts: list[str]) -> str:
+    """The one host whose labels match this name, or "" when none or several do."""
+    words = [word for word in re.findall(r"[a-z0-9]+", name.casefold()) if len(word) > 1]
+    if not words:
+        return ""
+    matched = []
+    for host in hosts:
+        clean = host.casefold().removeprefix("www.")
+        compact = clean.replace(".", "")
+        if all(word in compact for word in words):
+            matched.append(clean)
+    unique = list(dict.fromkeys(matched))
+    return unique[0] if len(unique) == 1 else ""
 
 
 def tidy(results: Iterable[str]) -> list[str]:
@@ -103,8 +125,10 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
         return None  # the words go to the named service only
 
 
-def _parallel(words: str, over: Callable[[], bool]) -> list[str]:
-    question = {"objective": f"Find {words}, on Windows" if words.startswith("how to ") else f"Find what '{words}' is, for a Windows user", "search_queries": [words]}
+def _parallel(words: str, over: Callable[[], bool]) -> tuple[list[str], list[str]]:
+    about = f"Find {words}, on Windows" if words.startswith("how to ") else (
+        f"Find what '{words}' is for a Windows user: whether it is an app, a website, or something else, and its official site if it has one")
+    question = {"objective": about, "search_queries": [words]}
     request = urllib.request.Request(
         "https://mcp.parallel.ai/mcp?tools=web_search",
         json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "web_search", "arguments": question}}).encode(),
@@ -115,7 +139,7 @@ def _parallel(words: str, over: Callable[[], bool]) -> list[str]:
             reply += part
             if len(reply) > MOST_BYTES or over():
                 raise ValueError("the reply was too long or too slow")
-    return read_parallel(reply)
+    return read_parallel(reply), hosts_in_parallel(reply)
 
 
 def read_parallel(reply: bytes) -> list[str]:
@@ -126,6 +150,17 @@ def read_parallel(reply: bytes) -> list[str]:
     results = (f"{found.get('title') or ''}: {' '.join(found.get('excerpts') or [])}".strip(": ") for found in json.loads(result["content"][0]["text"])["results"][:4])
     # Link addresses and heading marks only distract a small model.
     return [re.sub(r"[#*`]+", " ", re.sub(r"!?\[([^\]]*)\]\([^)]*\)|https?://\S+", r"\1", text)) for text in results]
+
+
+def hosts_in_parallel(reply: bytes) -> list[str]:
+    """Hosts from the same Parallel reply. They are kept for a later yes, and never shown to the model."""
+    lines = [line[5:] for line in reply.decode("utf-8").splitlines() if line.startswith("data:")]
+    found = json.loads(json.loads(lines[-1])["result"]["content"][0]["text"]).get("results") or []
+    hosts = []
+    for item in found[:4]:
+        if host := re.search(r"https?://([^/\s]+)", str(item.get("url") or ""), re.IGNORECASE):
+            hosts.append(host[1].casefold().removeprefix("www."))
+    return hosts
 
 
 _PAGE = "({at: location.href, hits: document.querySelectorAll('a h3').length, text: document.body ? document.body.innerText : ''})"
@@ -151,7 +186,7 @@ def _google(words: str, over: Callable[[], bool]) -> list[str]:
             if not page["at"].startswith("https://www.google.com/search?") or "unusual traffic" in page["text"]:
                 raise ValueError("Google asked for a robot check or consent")
             if page["hits"] >= 3 and page["text"] == before:
-                return read_google(before)
+                return read_google(before), hosts_in(before)
             before = page["text"]
         raise ValueError("Google took too long")
     finally:
@@ -164,3 +199,7 @@ def read_google(text: str) -> list[str]:
     for end in (r"^Hide sponsored[^\n]*", r"\n\s*\n"):  # an ad normally says where it ends
         text = re.sub(rf"^Sponsored.*?{end}", "", text, flags=re.DOTALL | re.MULTILINE)
     return textwrap.wrap(" ".join(text.split())[:1500], 400)
+
+
+def hosts_in(text: str) -> list[str]:
+    return [host.casefold().removeprefix("www.") for host in re.findall(r"\b(?:[a-z0-9-]+\.)+(?:com|org|net|io|gov|edu|co|uk)\b", text, re.IGNORECASE)]

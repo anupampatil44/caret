@@ -1,3 +1,4 @@
+import ctypes
 import threading
 import types
 
@@ -56,6 +57,39 @@ def test_a_shortcut_another_app_had_for_a_moment_comes_back(monkeypatch):
         api._keys.set({})
         other.set({})
         api._worker.shutdown()
+
+
+def test_clear_sitting_and_delete_history_forget_the_trail(monkeypatch):
+    api = Api()
+    monkeypatch.setattr(api, "_push", lambda **changes: None)
+    api._trail, api._just_done = ["open youtube → searched"], "open youtube"
+    api.clear_sitting()
+    assert api._trail == [] and api._just_done == ""
+    api._trail, api._just_done = ["open youtube → searched"], "open youtube"
+    api.delete_history()
+    assert api._trail == [] and api._just_done == ""
+    api._worker.shutdown()
+
+
+def test_the_bar_sits_above_the_taskbar(monkeypatch):
+    api, seen = Api(), {}
+    monkeypatch.setattr(api, "_handle", lambda: 1)
+    monkeypatch.setattr(app.user32, "GetCursorPos", lambda point: 1)
+    monkeypatch.setattr(app.user32, "MonitorFromPoint", lambda point, flags: 1)
+
+    def info(handle, data):
+        work = (ctypes.c_long * 10).from_address(data) if not isinstance(data, ctypes.Array) else data
+        for index, value in enumerate((0, 0, 1920, 1040), start=5):
+            data[index] = value
+        return 1
+
+    monkeypatch.setattr(app.user32, "GetMonitorInfoW", info)
+    monkeypatch.setattr(app.user32, "GetDpiForWindow", lambda handle: 96)
+    monkeypatch.setattr(app.user32, "SetWindowPos", lambda *args: seen.update(y=args[3], height=args[5]))
+    api._height, api._shown = 200, True
+    api._place("bar", focus=False)
+    api._worker.shutdown()
+    assert seen["y"] + 200 <= 1040 and seen["y"] > 1040 // 2
 
 
 def test_forget_clears_everything_remembered_and_nothing_else(monkeypatch):
@@ -119,6 +153,21 @@ def test_a_bar_that_draws_nothing_is_loaded_again_once(monkeypatch, caplog, blan
     monkeypatch.setattr(api._drawn, "wait", lambda seconds: wait(0.05) or clock.__setitem__(0, clock[0] + seconds))
     api._check_drawn()
     assert page.loads == loads and len([record for record in caplog.records if record.levelname == "WARNING"]) == warnings
+
+
+def test_a_bar_that_answers_but_stays_blank_is_loaded_again(monkeypatch, caplog):
+    clock = [0.0]
+    api = Api()
+    api._float = page = Page(api, 0)
+    api._shown = True
+    monkeypatch.setattr(api, "_reload_bar", page.reload)
+    monkeypatch.setattr(api, "_blank", lambda: page.loads == 0)
+    monkeypatch.setattr(app.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(app.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    wait = api._drawn.wait
+    monkeypatch.setattr(api._drawn, "wait", lambda seconds: wait(0.05) or clock.__setitem__(0, clock[0] + seconds) or False)
+    api._check_drawn()
+    assert page.loads == 1
 
 
 def test_a_failed_screen_update_is_a_warning(caplog):

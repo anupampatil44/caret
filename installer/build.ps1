@@ -10,7 +10,7 @@ if (-not (Test-Path $python)) { Run python -m venv build\venv }
 Run $python -m pip install --quiet --disable-pip-version-check ".[dev]"
 
 Run $python -m PyInstaller --noconfirm --clean --log-level WARN --windowed --name Caret --icon "$PWD\src\caret\web\caret.ico" `
-    --paths src --add-data "$PWD\src\caret\web;caret\web" --collect-all uiautomation --hidden-import comtypes.stream `
+    --paths src --add-data "$PWD\src\caret\web;caret\web" --collect-all uiautomation --collect-all sherpa_onnx --hidden-import comtypes.stream `
     --exclude-module PIL --exclude-module pytest --exclude-module tkinter --specpath build src\caret\__main__.py
 
 $check = Start-Process dist\Caret\Caret.exe --check -Wait -PassThru

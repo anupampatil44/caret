@@ -20,8 +20,8 @@ from pathlib import Path
 import comtypes
 import webview
 
-from caret import __version__, account, actions, apps, lookup, memory, models, runtime, screen, store
-from caret.agent import Ask, Task, Typed
+from caret import __version__, account, actions, apps, listen, lookup, memory, models, runtime, screen, store
+from caret.agent import Ask, Task, Typed, _HALT, clear_reply
 from caret.screen import kernel32, user32
 
 WEB = Path(__file__).parent / "web"
@@ -47,6 +47,7 @@ class Api:
 
     def __init__(self):
         memory.move_old_choices()
+        listen.forget()
         self._settings = store.settings()
         self._engine = models.Engine(self._settings["gpu"], lambda: self._quitting or self._push(loaded=self._engine.loaded()))
         # Windows' accessibility interface belongs to one thread, so every task runs on this one.
@@ -63,6 +64,9 @@ class Api:
         self._main = self._float = None
         self._quitting = False
         self._drawn = threading.Event()  # the bar's page answered after drawing a frame
+        self._listen_stop, self._listen_silence, self._heard, self._listen_error, self._listening = threading.Event(), threading.Event(), "", "", False
+        self._trail: list[str] = []
+        self._follow = ""
 
     # State -------------------------------------------------------------------
 
@@ -70,7 +74,8 @@ class Api:
         return {"version": __version__, "settings": self._settings, "startup": _starts_with_windows(), "suggestions": SUGGESTIONS, "runs": store.history()[::-1][:200],
                 "current": self._current, "installed": models.installed(), "models": self._models(), "loaded": self._engine.loaded(), "card": self._card(), "keyProblems": self._keys.problems,
                 "keyDefaults": {name: store.DEFAULTS[name] for name in self._keys.actions},
-                "notes": self._notes, "apps": self._apps, "connected": bool(account.token())}
+                "notes": self._notes, "apps": self._apps, "connected": bool(account.token()), "speech": listen.installed(), "speeches": self._speeches(), "listening": "",
+                "canUndo": bool(self._undo), "followUp": self._follow}
 
     def _push(self, **changes) -> None:
         for window in (self._main, self._float):
@@ -89,6 +94,12 @@ class Api:
                  "kind": "recommended" if source == models.DEFAULT[job] else "smaller" if source == models.SMALLER[job] else "added", "here": source.path.is_file()}
                 for job in models.DEFAULT for source in models.choices(job)]
 
+    def _speeches(self) -> list[dict]:
+        listen.installed()  # moves a model saved in the old folder layout
+        current = listen.chosen()
+        return [{"id": model.id, "name": model.name, "size": model.size, "license": model.license, "kind": model.kind,
+                 "used": model == current, "here": model.here()} for model in listen.choices()]
+
     # Tasks -------------------------------------------------------------------
 
     def show_bar(self) -> None:
@@ -106,6 +117,8 @@ class Api:
         self._push(current=None)
         self._place("bar")
         threading.Thread(target=self._warm, daemon=True).start()
+        if self._settings["voice_input"] and self._settings["mic_on"]:
+            self.start_listen()
 
     def _look_at_apps(self) -> None:
         """Runs on the desk thread. Notices apps added or removed since last time."""
@@ -125,15 +138,18 @@ class Api:
             log.info("warming up failed", exc_info=True)  # a task that needs the model will show the reason
         if self._current is None and not self._shown:  # the bar was closed again while they loaded
             self._engine.leave()
+            listen.leave()
 
     def hide_bar(self) -> None:
         """Park the window off screen. A page that is really hidden stops drawing and comes back blank."""
         self._shown, handle = False, self._handle()
-        if self._target and user32.GetForegroundWindow() == handle:
-            user32.SetForegroundWindow(self._target.handle)
+        if self._target and self._target.exists and user32.GetForegroundWindow() == handle:
+            _bring_forward(self._target.handle)
         user32.SetWindowPos(handle, None, -32000, -32000, 0, 0, 0x0015)  # keep size and order, no activate
         if self._current is None:
             self._engine.leave()
+            listen.leave()
+        self._listen_stop.set()
 
     def dismiss(self) -> None:
         self.hide_bar()
@@ -141,6 +157,9 @@ class Api:
 
     def run(self, request: str) -> None:
         request = " ".join(str(request).split())[:1000]
+        if _HALT.fullmatch(request):
+            self.stop() if self._busy.locked() else self.dismiss()
+            return
         if not request or not models.installed() or not self._busy.acquire(blocking=False):
             return
         if not self._settings["ready"]:
@@ -148,9 +167,10 @@ class Api:
         if self._late.is_alive():  # a shortcut was being changed, and Stop must work during a task
             self.resume_keys()
         self._stop.clear()
+        self._follow = ""
         self._used = time.time()
         self._undo = []
-        self._current = {"id": uuid.uuid4().hex[:12], "task": request, "status": "working", "started": time.time(), "steps": [], "message": "", "ask": None, "undo": False}
+        self._current = {"id": uuid.uuid4().hex[:12], "task": request, "status": "working", "started": time.time(), "steps": [], "message": "", "ask": None, "undo": False, "thought": ""}
         self.hide_bar()  # gives the keyboard back to the app the user was in
         self._push(current=self._current)
         self._place("pill")
@@ -159,14 +179,30 @@ class Api:
     def _work(self, request: str) -> None:
         current, thought = self._current, runtime.LocalModel.thinking
         try:
-            task = Task(request, self._target, self._engine, self._told, self._ask, store.permission, self._remember, self._stop, self._settings["every_step"],
-                        self._settings["web_help"], self._settings["ask_search"], self._doing, lambda: store.settings()["super_user"], self._just_done if time.time() - self._done_at < 600 else "")
+            target = self._target
+            if target is None or not target.exists:
+                front = screen.front_window()
+                if front is None or front.pid == os.getpid():
+                    front = next((window for window in screen.list_windows() if window.pid != os.getpid() and not user32.IsIconic(wintypes.HWND(window.handle))), None)
+                target = front
+            task = Task(request, target, self._engine, self._told, self._ask, store.permission, self._remember, self._stop, self._settings["every_step"],
+                        self._settings["web_help"], self._settings["ask_search"], self._doing, lambda: store.settings()["super_user"], self._just_done if time.time() - self._done_at < 600 else "", self._thought, tuple(self._trail))
             result = task.run()
             self._undo = result.undo
-            if not result.answer:
-                self._just_done, self._done_at = request if result.status == "done" else "", time.time()
+            if task.opening:
+                try:
+                    task._window()
+                except Exception:
+                    pass
+            if task.window and task.window.exists:
+                self._target = task.window
+            if result.status == "done":
+                self._just_done, self._done_at = request, time.time()
+                window = self._target.title if self._target else ""
+                self._trail = [*self._trail, f"{request} → {result.message}" + (f" ({window})" if window else "")][-6:]
             seconds = round(time.time() - current["started"], 1)
             current.update(status=result.status, message=result.message, seconds=seconds, ask=None, undo=bool(result.undo), answer=result.answer)
+            self._follow = result.message if result.status == "done" else ""
             # An answer can repeat a message or an amount from the screen, so it's shown once and never saved.
             kept = "Answered on the card. Answers aren't saved." if result.answer else result.message
             store.add_run({"id": current["id"], "at": datetime.now().astimezone().isoformat(timespec="seconds"), "task": request, "status": result.status, "message": kept,
@@ -176,12 +212,23 @@ class Api:
             current.update(status="failed", message="Something went wrong inside Caret. The details are in caret.log.", seconds=0, ask=None)
         finally:
             self._busy.release()
-        self._push(current=current, runs=store.history()[::-1][:200])
+        self._push(current=current, runs=store.history()[::-1][:200], canUndo=bool(self._undo), followUp=self._follow)
         self._show_notes()  # the task may have remembered something
         self._worker.submit(self._read_notes)
+        if current and current["status"] == "stopped" and not self._quitting:
+            self.dismiss()  # Stop gets Caret out of the way, so the PC is usable again
+            self._push(current=None)
+        elif current and current["status"] in {"done", "failed"} and not self._quitting:
+            self._place("pill")
+            if self._settings["voice_input"] and self._settings["mic_on"]:
+                self.start_listen()
 
     def _doing(self, text: str) -> None:
         self._current["doing"] = text
+        self._push(current=self._current)
+
+    def _thought(self, text: str) -> None:
+        self._current["thought"] = text
         self._push(current=self._current)
 
     def _told(self, title: str, app: str, read: str) -> None:
@@ -203,10 +250,13 @@ class Api:
         self._current["ask"]["guard"] = time.time() + 1.2 if free else 0
         self._push(current=self._current)
         self._place("pill")
+        if question.box and self._settings["voice_input"] and self._settings["mic_on"]:
+            self.start_listen()
         if free:
             _bring_forward(self._handle())
         while not self._answered.wait(15):  # nobody may be there, so don't hold the memory until they are
             self._engine.rest()
+            listen.rest()
         if question.box:
             self.give_keys_back()
         self._used = time.time()
@@ -220,7 +270,7 @@ class Api:
 
     def give_keys_back(self) -> None:
         if self._front and user32.GetForegroundWindow() == self._handle():
-            user32.SetForegroundWindow(self._front)
+            _bring_forward(self._front)
 
     def answer(self, value: str) -> None:
         self._answer = str(value)
@@ -244,11 +294,13 @@ class Api:
             try:
                 for step in self._undo:
                     step()
-                self._current.update(message="Undone.", undo=False)
+                if self._current:
+                    self._current.update(message="Undone.", undo=False)
             except Exception as error:
-                self._current.update(status="failed", message=str(error) if isinstance(error, (actions.ActionError, memory.NoteError)) else "That couldn't be undone.", undo=False)
+                if self._current:
+                    self._current.update(status="failed", message=str(error) if isinstance(error, (actions.ActionError, memory.NoteError)) else "That couldn't be undone.", undo=False)
             self._undo = []
-            self._push(current=self._current)
+            self._push(current=self._current, canUndo=False)
             self._show_notes()
         self._worker.submit(work)
 
@@ -277,7 +329,90 @@ class Api:
         if key == "gpu":
             self._engine.device = "auto" if value else None
             self._worker.submit(self._engine.close)
+        if key == "mic_on" and not value:
+            self._listen_stop.set()
         self._push(settings=self._settings)
+
+    def set_mic(self, on: bool) -> str:
+        """Turns the mic on or off and remembers that for the next time the bar opens."""
+        store.save("mic_on", bool(on))
+        self._settings = store.settings()
+        self._push(settings=self._settings)
+        if self._settings["mic_on"] and self._settings["voice_input"]:
+            return self.start_listen()
+        self._listen_stop.set()
+        return ""
+
+    def clear_sitting(self) -> None:
+        """Forgets this sitting's follow-ups. Activity stays."""
+        self._trail, self._just_done, self._done_at, self._follow = [], "", 0.0, ""
+        self._push(followUp="")
+
+    def start_listen(self) -> str:
+        """Starts recording on a side thread. The bar calls `stop_listen` when the user clicks the mic again."""
+        if not self._settings["voice_input"]:
+            return "Voice input is off. Turn it on in Settings."
+        if not self._settings["mic_on"]:
+            return ""
+        if self._listening:
+            return ""
+        self._listen_stop.clear()
+        self._listen_silence.clear()
+        self._heard = self._listen_error = ""
+        self._listening = True
+        self._push(heard="", heardError="", voiceTyped=False)
+
+        asking_at_start = bool(self._current and self._current.get("status") == "asking" and (self._current.get("ask") or {}).get("box"))
+
+        def work():
+            auto = False
+            try:
+                if not listen.installed():
+                    self._push(listening="Downloading the speech model…")
+                    listen.install(lambda done, size: self._push(listening=f"Downloading the speech model, {done * 100 // max(size, 1)}%"))
+                if self._listen_stop.is_set():
+                    return
+                threading.Thread(target=listen.warm, daemon=True).start()
+                self._push(listening="Listening…", speech=True)
+                self._heard = listen.hear(self._listen_stop, lambda done, size: self._push(
+                    listening="Working out what you said…" if done < 0 else f"Downloading the speech model, {done * 100 // max(size, 1)}%"),
+                    update=lambda text: self._push(heard=text), silence=self._listen_silence)
+                auto = self._listen_silence.is_set() and not self._listen_stop.is_set()
+            except (listen.ListenError, models.ModelError) as error:
+                self._listen_error = str(error)
+                self._push(heardError=self._listen_error)
+            finally:
+                self._listening = False
+                self._push(listening="", heard=self._heard)
+            asking = self._current and self._current.get("status") == "asking" and (self._current.get("ask") or {}).get("box")
+            if asking_at_start:
+                if asking and self._heard and not self._listen_error and (auto or self._listen_stop.is_set()):
+                    answers = [tuple(answer) for answer in (self._current.get("ask") or {}).get("answers") or []]
+                    if clear_reply(self._heard, answers):
+                        self.type_answer(self._heard)
+            elif auto and self._heard and not self._listen_error:
+                self.run(self._heard)
+        threading.Thread(target=work, daemon=True).start()
+        return ""
+
+    def stop_listen(self) -> str:
+        self._listen_stop.set()
+        deadline = time.monotonic() + 25
+        while self._listening and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return self._listen_error or self._heard
+
+    def use_speech(self, model: str) -> None:
+        def work():
+            listen.use(str(model), self._progress(listen.named(str(model)).name))
+            self._push(speech=listen.installed(), speeches=self._speeches())
+        self._job(work)
+
+    def remove_speech(self, model: str = "") -> None:
+        def work():
+            listen.remove(str(model) or None)
+            self._push(speech=listen.installed(), speeches=self._speeches())
+        self._job(work)
 
     def pause_keys(self) -> None:
         """Lets the page see every key while the user presses new ones. If the page never says it has finished, the shortcuts come back by themselves."""
@@ -401,12 +536,16 @@ class Api:
     def delete_history(self) -> None:
         store.delete_history()
         self._reads.clear()
+        self.clear_sitting()
         self._push(runs=[])
 
     # Models ------------------------------------------------------------------
 
     def free_memory(self) -> None:
-        self._job(lambda: self._worker.submit(self._engine.close).result())
+        def work():
+            self._worker.submit(self._engine.close).result()
+            listen.close()
+        self._job(work)
 
     def install(self) -> None:
         def work():
@@ -491,7 +630,7 @@ class Api:
             try:
                 self._push(jobError="", checked=None)
                 work()
-            except models.ModelError as error:
+            except (models.ModelError, listen.ListenError) as error:
                 self._push(jobError=str(error))
             except Exception:
                 log.exception("model job failed")
@@ -533,6 +672,7 @@ class Api:
         self._quitting = True
         self.stop()
         self._engine.close(wait=2)
+        listen.close()
         for window in list(webview.windows):  # includes a search that is still open
             window.destroy()
 
@@ -547,8 +687,8 @@ class Api:
         return int(self._float.native.Handle.ToInt64())
 
     def _place(self, shape: str, focus: bool = True) -> None:
-        """The bar opens near the top and takes the keyboard. The pill sits bottom right and must not."""
-        opening = not self._shown
+        """The bar sits above the taskbar and takes the keyboard. The pill sits bottom right and must not."""
+        opening, changed = not self._shown, self._shape != shape
         self._shape, self._shown = shape, True
         handle, point, info = self._handle(), wintypes.POINT(), (wintypes.DWORD * 10)(40)
         user32.GetCursorPos(ctypes.byref(point))
@@ -557,10 +697,10 @@ class Api:
         scale = user32.GetDpiForWindow(handle) / 96
         width, height = int((680 if shape == "bar" else 440) * scale), int(self._height * scale)
         x = left + (right - left - width) // 2 if shape == "bar" else right - width - int(16 * scale)
-        y = top + (bottom - top) // 6 if shape == "bar" else bottom - height - int(16 * scale)
+        y = bottom - height - int(16 * scale)  # both shapes keep their bottom edge, so the bar grows upward
         # One pixel too tall when opening. The page answers with its real height, and that resize makes Windows show a fresh picture.
         user32.SetWindowPos(handle, wintypes.HWND(-1), x, y, width, height + opening, 0x0010)  # no activate
-        if opening:  # before asking the page for anything, because a stuck page never answers
+        if opening or changed:  # before asking the page for anything, because a stuck page never answers
             threading.Thread(target=self._check_drawn, daemon=True).start()
         if focus and shape == "bar":
             _bring_forward(handle)
@@ -576,13 +716,21 @@ class Api:
             end = time.monotonic() + (15 if last else 3)
             while self._shown and not self._quitting and time.monotonic() < end:
                 threading.Thread(target=self._ask_drawn, daemon=True).start()  # asking a stuck page never returns
-                if self._drawn.wait(1):
+                if self._drawn.wait(1) and not self._blank():
                     return
+                self._drawn.clear()
+                time.sleep(0.05)
             if not self._shown or self._quitting:
                 return
             log.warning("The bar still draws nothing after loading it again." if last else "The bar drew nothing for 3 seconds. Loading it again.")
             if not last:
                 self._reload_bar()
+
+    def _blank(self) -> bool:
+        try:
+            return screen.blank(self._handle())
+        except Exception:
+            return False
 
     def _ask_drawn(self) -> None:
         try:
@@ -619,6 +767,7 @@ class Api:
             time.sleep(15)
             self._keep_keys()
             self._worker.submit(self._engine.rest)
+            listen.rest()
 
     def _tray(self) -> None:
         import clr
@@ -791,4 +940,5 @@ def start(hidden: bool = False) -> int:
     threading.Thread(target=listen, daemon=True).start()
     webview.start(api._ready, (hidden,), icon=str(WEB / "caret.ico"))
     api._engine.close(wait=2)
+    listen.close()
     os._exit(0)  # don't wait for a download or a model that is still answering

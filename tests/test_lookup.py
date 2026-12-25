@@ -34,8 +34,12 @@ def reply(text, error=False):
 
 
 def test_parallel_reply():
-    found = [{"url": "u", "title": "OBS Studio", "excerpts": ["## [Free app](https://obsproject.com)\nfor recording", "and streaming"]}, *[{"title": None, "excerpts": None}] * 6]
-    assert lookup.tidy(lookup.read_parallel(reply(json.dumps({"results": found})))) == ["OBS Studio: Free app for recording and streaming"]
+    found = [{"url": "https://obsproject.com/download", "title": "OBS Studio", "excerpts": ["## [Free app](https://obsproject.com)\nfor recording", "and streaming"]}, *[{"title": None, "excerpts": None}] * 6]
+    raw = reply(json.dumps({"results": found}))
+    assert lookup.tidy(lookup.read_parallel(raw)) == ["OBS Studio: Free app for recording and streaming"]
+    assert lookup.hosts_in_parallel(raw) == ["obsproject.com"]
+    assert lookup.official("obs studio", ["obsproject.com", "wikipedia.org"]) == ""
+    assert lookup.official("yahoo news", ["news.yahoo.com", "mail.yahoo.com"]) == "news.yahoo.com"
     for bad in (reply("busy", error=True), b"", b"<html>", reply("not json")):
         with pytest.raises((ValueError, LookupError)):
             lookup.read_parallel(bad)

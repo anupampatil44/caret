@@ -276,6 +276,14 @@ def picture(area: tuple[int, int, int, int], widest: int = 520) -> bytes:
     return _png(pixels, wide, step)
 
 
+def blank(handle: int) -> bool:
+    """True when this window is still one flat colour, such as a WebView that has not drawn."""
+    try:
+        return photo(Window(handle, "", "", 0), widest=64) == b""
+    except Exception:
+        return False
+
+
 def photo(window: Window, widest: int = 1280, marks: dict[int, tuple[int, int, int, int]] | None = None, part: tuple[int, int, int, int] | None = None) -> bytes:
     """A PNG of this window, or of one `part` of it, with a number on each of `marks`. For the model on this PC only: it's kept in memory and never saved."""
     area = _area(window)

@@ -11,8 +11,12 @@ function commandBar(app) {
   const input = h("input", {
     class: "bar-input", type: "text", placeholder: "What should Caret do?", "aria-label": "Task", maxlength: "1000",
     role: "combobox", "aria-expanded": "true", "aria-controls": "bar-list", autocomplete: "off", spellcheck: "false", "data-key": "bar-input",
-    oninput: () => { query = input.value; active = 0; draw(); },
-    onkeydown: (event) => {
+    oninput: () => {
+      query = input.value; active = 0; draw();
+      if (state.listening && state.settings.stop_on_type) app.api.stop_listen();  // typing means they are not speaking
+      else if (state.listening) app.state.voiceTyped = true;
+    },
+    onkeydown: async (event) => {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         if (!items.length) return;
@@ -20,12 +24,24 @@ function commandBar(app) {
         draw();
       } else if (event.key === "Enter") {
         event.preventDefault();
+        if (state.listening) {
+          const text = await app.api.stop_listen();
+          if (text) {
+            input.value = text;
+            query = text;
+            draw();
+          }
+          app.set({ listening: "", heard: text });
+          if (text) app.api.run(text);
+          return;
+        }
         if (items[active]) app.api.run(items[active].text);
       } else if (event.key === "Escape") {
         app.api.hide_bar();
       }
     },
   });
+  if (state.listening) input.placeholder = "Listening…";
 
   function draw() {
     const wanted = query.trim().toLowerCase();
@@ -52,9 +68,22 @@ function commandBar(app) {
 
   draw();
   queueMicrotask(() => input.focus());
-  return h("main", { class: "surface bar" },
-    h("div", { class: "bar-top" }, logo(28), input, superBadge(app), localBadge(app)), list,
-    h("div", { class: "bar-footer" }, h("span", null, `${onlineNote(app)}.`), h("span", { class: "bar-keys" }, h("kbd", null, "Esc"), "to close")));
+  const listening = !!state.listening;
+  const mic = voiceControl(app, "bar-mic", "bar-stop");
+  const clear = button("Clear", { onClick: () => app.api.clear_sitting(), focusKey: "bar-clear" });
+  if (state.heard) {
+    if (!app.state.voiceTyped) {
+      query = state.heard;
+      input.value = state.heard;
+    }
+    if (!state.listening) queueMicrotask(() => { input.dispatchEvent(new Event("input")); app.set({ heard: "" }); });
+  }
+  const voice = listening && voiceMeter();
+  return h("main", { class: `surface bar${listening ? " is-listening" : ""}` },
+    h("div", { class: "bar-top" }, logo(28), input, voice, mic, clear, state.canUndo && button("Undo", { onClick: () => app.api.undo(), focusKey: "bar-undo" }), superBadge(app), localBadge(app)),
+    (state.listening || state.heardError || state.followUp) && h("div", { class: "bar-listen", role: "status" }, state.heardError || state.listening || state.followUp),
+    list,
+    h("div", { class: "bar-footer" }, h("span", null, `${onlineNote(app)}.`), h("span", { class: "bar-keys" }, h("kbd", null, "Enter"), listening ? "to finish" : "to run", listening ? "or pause" : null, h("kbd", null, "Esc"), "to close")));
 }
 
 function runningPill(app) {
@@ -67,7 +96,7 @@ function runningPill(app) {
   const last = current.steps.at(-1);
   const count = `${current.steps.length} ${current.steps.length === 1 ? "step" : "steps"}`;
   const looks = {
-    working: { mark: h("span", { class: "spinner" }), title: state.stopping ? "Stopping…" : current.doing || (last ? last.title : "Getting ready…"), detail: current.task },
+    working: { mark: h("span", { class: "spinner" }), title: state.stopping ? "Stopping…" : current.doing || (last ? last.title : "Getting ready…"), detail: current.task, live: /…$/.test(current.doing || "") },
     done: { mark: h("span", { class: "mark mark-done" }, icon("check", 16)), title: current.message, detail: count },
     failed: { mark: h("span", { class: "mark mark-failed" }, icon("alert", 16)), title: "Caret couldn't finish", detail: current.message },
     stopped: { mark: h("span", { class: "mark" }, icon("stop", 16)), title: "Stopped", detail: `Nothing more will happen. Finished ${count}.` },
@@ -80,16 +109,64 @@ function runningPill(app) {
 
   return h("main", { class: "surface pill" },
     h("div", { class: "pill-top" }, look.mark,
-      h("div", { class: "pill-text", role: "status" }, h("div", { class: "pill-title" }, look.title), h("div", { class: "pill-detail" }, look.detail)),
+      h("div", { class: "pill-text", role: "status" }, h("div", { class: `pill-title${look.live ? " is-live" : ""}` }, look.title), h("div", { class: "pill-detail" }, look.detail)),
       h("div", { class: "pill-actions" }, working && clock, expand,
-        working ? button("Stop", { kind: "stop", iconName: "stop", onClick: () => app.api.stop(), focusKey: "pill-stop", disabled: state.stopping })
+        working ? button("Stop", { kind: "stop", iconName: "stop", onClick: () => app.api.stop(), focusKey: "pill-stop", disabled: state.stopping, title: shortcut(state.settings.stop_keys) })
           : iconButton("close", "Close", () => app.api.dismiss()))),
     !working && current.answer && h("p", { class: "pill-answer", role: "status", tabindex: "0" }, current.message),
     superStrip(app),
+    working && current.thought && h("div", { class: "pill-thought is-live" }, current.thought),
     !working && h("div", { class: "pill-choice" },
       current.undo && button("Undo", { onClick: () => app.api.undo() }),
       button("Details", { onClick: () => app.api.open_run(current.id) })),
+    !working && followUp(app),
     state.expanded && h("div", { class: "pill-more" }, steps));
+}
+
+function followUp(app) {
+  const { state } = app;
+  const listening = !!state.listening;
+  const input = h("input", {
+    class: "ask-input", type: "text", placeholder: listening ? "Listening…" : "Ask for the next step", "aria-label": "Follow-up", maxlength: "1000",
+    autocomplete: "off", spellcheck: "false", "data-key": "pill-follow",
+    oninput: () => {
+      if (state.listening && state.settings.stop_on_type) app.api.stop_listen();
+      else if (state.listening) app.state.voiceTyped = true;
+    },
+    onkeydown: async (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      const text = state.listening ? await app.api.stop_listen() : input.value.trim();
+      if (text) app.api.run(text);
+    },
+  });
+  if (state.heard && !app.state.voiceTyped) input.value = state.heard;
+  queueMicrotask(() => input.focus());
+  const mic = voiceControl(app, "pill-mic", "pill-stop-listen");
+  return h("div", { class: `pill-follow${listening ? " is-listening" : ""}` }, listening && voiceMeter(), input, mic, button("Clear", { onClick: () => app.api.clear_sitting(), focusKey: "pill-clear" }),
+    (listening || state.heardError) && h("div", { class: "bar-listen", role: "status" }, state.heardError || state.listening));
+}
+
+function voiceMeter() {
+  return h("div", { class: "bar-voice", "aria-hidden": "true" },
+    h("span", { class: "bar-voice-ring" }), h("span", { class: "bar-voice-ring" }),
+    h("span", { class: "bar-voice-bars" }, [0, 1, 2, 3, 4].map((n) => h("i", { style: `--n:${n}` }))));
+}
+
+function voiceControl(app, micKey, stopKey) {
+  const { state } = app;
+  if (!state.settings.voice_input) return null;
+  if (state.listening) {
+    return iconButton("stop", "Stop listening", async () => {
+      const text = await app.api.stop_listen();
+      app.set({ listening: "", heard: text || app.state.heard });
+    }, { "data-key": stopKey, class: "icon-btn is-listening" });
+  }
+  const on = !!state.settings.mic_on;
+  return iconButton("mic", on ? "Start listening" : "Turn the mic on", async () => {
+    const problem = on ? await app.api.start_listen() : await app.api.set_mic(true);
+    app.set({ settings: { ...app.state.settings, mic_on: true }, ...(problem ? { listening: "", heardError: problem } : {}) });
+  }, { "data-key": micKey });
 }
 
 function superStrip(app) {
@@ -117,21 +194,35 @@ function questionCard(app, clock) {
   const { ask } = app.state.current;
   const send = () => { if (input.value.trim()) app.api.type_answer(input.value); };
   const cancel = () => app.api.answer("no");
-  const hint = ask.answers.length ? "Or type what you meant" : "Type what you meant";
+  const listening = !!app.state.listening;
+  const hint = listening ? "Listening…" : "Or say more specifically what you meant";
   const input = h("input", {
-    class: "ask-input", type: "text", placeholder: hint, "aria-label": hint, maxlength: "300", autocomplete: "off", "data-key": "ask-input", value: ask.draft || "",
+    class: "ask-input", type: "text", placeholder: hint, "aria-label": hint, maxlength: "300", autocomplete: "off", "data-key": "ask-input", value: ask.draft || app.state.heard || "",
     onpointerdown: () => { ask.guard = 0; app.api.take_keys(); },
-    oninput: () => { ask.draft = input.value; },  // kept if the card is drawn again
-    onkeydown: (event) => { if (event.key === "Enter" && !event.isComposing) send(); },
+    oninput: () => { ask.draft = input.value; if (listening) app.state.voiceTyped = true; },  // kept if the card is drawn again
+    onkeydown: async (event) => {
+      if (event.key !== "Enter" || event.isComposing) return;
+      if (app.state.listening) {
+        const text = await app.api.stop_listen();
+        if (text) app.api.type_answer(text);
+        return;
+      }
+      send();
+    },
   });
+  if (app.state.heard && !app.state.voiceTyped) input.value = app.state.heard;
   queueMicrotask(() => { if (document.activeElement === document.body) input.focus(); });
-  return h("main", { class: "surface pill", role: "dialog", "aria-labelledby": "ask-title", onkeydown: (event) => { if (event.key === "Escape") cancel(); } },
+  return h("main", { class: `surface pill${listening ? " is-listening" : ""}`, role: "dialog", "aria-labelledby": "ask-title", onkeydown: (event) => { if (event.key === "Escape") cancel(); } },
     h("div", { class: "pill-top" }, h("span", { class: "mark mark-ask" }, icon("help", 16)),
-      h("div", { class: "pill-text" }, h("div", { class: "pill-title", id: "ask-title" }, ask.title), h("div", { class: "pill-detail" }, "Caret waits for your answer.")), clock),
+      h("div", { class: "pill-text" }, h("div", { class: `pill-title${listening ? " is-live" : ""}`, id: "ask-title" }, ask.title), h("div", { class: "pill-detail" }, "Yes, no, or say more specifically.")), clock),
     ask.facts.length > 0 && h("dl", { class: "facts" }, ask.facts.map(([name, value]) => [h("dt", null, name), h("dd", null, value)])),
     h("div", { class: "ask-foot is-list" },
       ask.answers.length > 0 && h("div", { class: "ask-answers" }, ask.answers.map(([value, label], index) => button(label, { onClick: () => app.api.answer(value), focusKey: `answer-${index}` }))),
-      h("div", { class: "ask-type" }, input, iconButton("arrow", "Send answer", send, { "data-key": "ask-send" })),
+      ask.answers.length > 0 && h("div", { class: "ask-choice" },
+        button("Yes", { kind: "primary", onClick: () => app.api.answer("yes"), focusKey: "answer-yes" }),
+        button("No", { onClick: () => app.api.answer("next"), focusKey: "answer-no" })),
+      h("div", { class: "ask-type" }, listening && voiceMeter(), input, voiceControl(app, "ask-mic", "ask-stop"), iconButton("arrow", "Send answer", send, { "data-key": "ask-send" })),
+      listening && h("div", { class: "bar-listen", role: "status" }, app.state.heardError || app.state.listening),
       h("div", { class: "ask-keys" }, h("span", { class: "with-keys" }, h("kbd", null, "Enter"), " to send"),
         h("span", { class: "without-keys" }, "Click the box or press ", shortcut(app.state.settings.open_keys), " to type"), button(ask.no, { onClick: cancel, focusKey: "deny" }))));
 }
