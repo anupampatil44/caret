@@ -2,7 +2,7 @@
 
 This page follows one request from the moment you press Enter, or finish speaking, until it's done, and names the code behind each part. All files are in [`src/caret`](../src/caret).
 
-The main idea: **the AI models only suggest, and ordinary code decides.** That code chooses what is allowed, asks you when it should, does the work, and checks the result.
+The main idea: **the AI models only suggest, and ordinary code decides.** That code chooses what is allowed, asks you when it should, does the work, and checks the result. The click itself is a multiple-choice pick. OneJev, a local Jev model, chooses from the controls Windows reports. The language model plans and looks. It does not write the click.
 
 ## The parts
 
@@ -65,7 +65,7 @@ There are two, and they do different jobs.
 
 | | Language model | Decision model |
 | --- | --- | --- |
-| **Job** | Turns loose wording into steps, words Caret's questions, suggests what to try next in an app, looks at screenshots, answers questions, and makes up drawings | Chooses which button or field to use, says when a step is finished, and matches everyday words to a Windows setting |
+| **Job** | Turns loose wording into steps, words Caret's questions, suggests what to try next in an app, looks at screenshots, answers questions, and makes up drawings | OneJev, a local Jev model. Chooses which button or field to use, says when a step is finished, and matches everyday words to a Windows setting |
 | **Example** | `jot down buy milk` becomes `open Notepad`, `write buy milk` | Picks **Reply** from the controls in your mail app |
 | **What it sees** | Your request and the one before it, any hints, the window's title, the names of your installed apps, the controls when it suggests one, and a screenshot of the window in front whenever it plans, chooses the next step, looks for something, answers a question or summarizes | Your request, the window's title and the controls in it |
 | **What it returns** | A short list of steps, or a suggestion | One choice from the list it was given |
