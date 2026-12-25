@@ -12,6 +12,7 @@ import os
 import re
 import threading
 import time
+from difflib import SequenceMatcher
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -23,7 +24,7 @@ from caret.screen import Control, Window
 
 MOST_QUESTIONS = 2  # about what the user meant: one, and one more when their own words are still unclear
 # Per step, and only until the user says to carry on. The time doesn't count waiting for the user.
-MOST_ACTIONS, MOST_SECONDS = 12, 120
+MOST_ACTIONS, MOST_SECONDS = 80, 600
 OTHER = "Something else"
 GUESS = "This is Caret's best guess at what you mean."
 FINISHED = ("Look at the task and what was done so far. Has the whole task been carried out?",
@@ -102,6 +103,8 @@ class Task:
     doing: Callable[[str], None] = lambda text: None  # what is happening right now
     super_user: Callable[[], bool] = lambda: False  # read each time, so turning it off works during a task
     just_done: str = ""  # the request before this one, so "add more" makes sense
+    thought: Callable[[str], None] = lambda text: None  # the short plan shown on the card
+    trail: tuple[str, ...] = ()  # the last few turns of this sitting, so a later follow-up still makes sense
 
     def __post_init__(self):
         self.undo: list[Callable[[], None]] = []
@@ -120,7 +123,9 @@ class Task:
         self.files: dict[str, tuple[list[Path], bool]] = {}  # what was found on this PC for some words
         self.nearby = False  # they said it's on this PC, so the web can't help
         self.read_up: dict[str, list[str]] = {}  # searches for how to do something, and what came back
+        self.hosts: list[str] = []  # hosts from the last name lookup, kept off the model
         self.lesson: tuple[str, str] | None = None  # a note worth keeping, and the question to ask first
+        self.clarified: list[str] = []  # what the user said a request meant
         self.notes = memory.for_model(self.original)
         self.waited, answer = 0.0, self.ask
 
@@ -141,14 +146,18 @@ class Task:
         try:
             if about := memory.asked(self.original):
                 return self._note(*about)
+            if _HALT.fullmatch(self.request):
+                raise Stopped
+            self._repair()
             if reply := planner.small_talk(self.request):
                 return Result("done", reply, answer=True)
             stuck = planner.stuck(self.request)
             asked = stuck or self._is_question()
             if asked and (reply := self._answer()):
                 return Result("done", reply, answer=True)
-            steps = [] if stuck else self._for_a_question() if asked else self._understand()
-            if not steps:
+            switched = self._prefer_open()
+            steps = [] if stuck or switched else self._for_a_question() if asked else self._understand()
+            if not steps and not switched:
                 return Result("done", self._no_answer(), answer=True)
             several = len(steps) > 1
             while steps:
@@ -160,12 +169,28 @@ class Task:
                     steps = self._understand(error, step if several else "")
                     steps += [] if self.replaced else left
                     continue
-                steps = left
+                steps = left or left_out(self.request, [step])
                 if not finished:
                     self.said.append("Make the change there." + (f" I stopped before: {'; '.join(left)}." if left else ""))
                     break
+            for _ in range(3):
+                if switched or self._done_alone() or not (more := self._continue()):
+                    break
+                for step in more:
+                    self._check()
+                    try:
+                        if not self._do(step):
+                            break
+                    except Confused as error:
+                        more = self._understand(error, step)
+                        for again in more:
+                            self._do(again)
+                        break
             said = " ".join(self.said[-2:])
             self._learn(said)
+            if summary := self._summarize():
+                said = f"{said} {summary} Ask for the next step.".strip()
+                return Result("done", said, self.undo, answer=True)
             return Result("done", said, self.undo)
         except Stopped:
             return Result("stopped", "Stopped. Nothing more will happen.", self.undo)
@@ -205,6 +230,27 @@ class Task:
         self._check()
         self._told(f"Read {app} to answer you", app, "\n".join(lines))
         return reply
+
+    def _summarize(self) -> str:
+        """What is open and the main items on screen, or "" when the window can't be read."""
+        try:
+            if (self.window is None or not self.window.exists) and (front := screen.front_window()) and front.pid != os.getpid():
+                self.window = front
+            if self.window is None or not self.window.exists or self._never(self.window) or OFF_LIMITS.search(self.window.process):
+                return ""
+            names = app_names(self.window)
+            if not self.super_user() and self.permission(*names) != "allow" and names[0] not in self.allowed:
+                return ""  # a summary must not ask for permission the task never needed
+            self._permit(self.window)
+            part = sight.page(self.window, self._read(self.window))
+            lines = screen.read_text(self.window, only_page=part is not None)
+            model = self.models.write()
+            picture = screen.photo(self.window, part=part) if getattr(model, "eyes", None) else b""
+            if not lines and not picture:
+                return ""
+            return planner.answer(model, "Summarize what is open and the main items on screen.", self.window.title, lines, picture)
+        except Exception:  # a summary is optional; the task itself already finished
+            return ""
 
     def _for_a_question(self) -> list[str]:
         """Steps for a question the window can't answer, such as the weather. They may open or search for something, and nothing else."""
@@ -248,12 +294,15 @@ class Task:
         """One question about what the user meant, and the steps for their answer. They then run like any other steps."""
         if self.settled or self.asked >= MOST_QUESTIONS:
             raise CannotDo(str(error)) from error
+        lost = bool(error.words and not error.name)  # inside an app
+        if not lost and (hit := self._page_step(self.request)):
+            return [hit]
         self.asked += 1
         self.unasked = False
         if error.answer:  # asked which one, they said something else
             return self._in_their_words(error.answer, str(error), error, unclear, {})
-        lost = bool(error.words and not error.name)  # inside an app
-        online, found, question, answers = self.web_help in lookup.SERVICES and not self.nearby, [], str(error) if lost or self.nearby else "", []
+        asked_already = str(error).endswith("?")
+        online, found, question, answers = self.web_help in lookup.SERVICES and not self.nearby, [], str(error) if lost or self.nearby or asked_already else "", []
         words = error.words if online and lost else lookup.sendable(error.words, self.described or self.original) if online and error.name and not self._is_file(error.words) and not self._own_name(error.words) and not words_in(error.words) <= _VAGUE_WORDS else ""
         if not lost and words == self.unknown:  # looked up already
             words = ""
@@ -270,19 +319,34 @@ class Task:
                 question = f"I'm not sure how to do that in {place(window)}. Is it one of these?"
         if not question:
             try:
-                question, answers = planner.clarify(self.models.write(), self.request, apps.allowed_names(), found, self.notes)
+                question, answers = planner.clarify(self.models.write(), self.request, apps.allowed_names(), found, self.notes, self._here())
             except planner.ModelError:
                 pass
             self._check()
             question, answers = good_question(question, self.unknown if found else ""), good_answers(self.request, [*everyday_answers(self.request), *answers], found)
+        name = re.sub(rf"\s+(?:in|on|with|using)\s+(?:{sites.BROWSER})$", "", self.unknown or error.words, flags=re.IGNORECASE)
+        if host := lookup.official(name, self.hosts):
+            opening = self._open_found(host)
+            answers = [opening, *[answer for answer in answers if answer != opening]]
+            question = question if question.endswith("?") else f"Did you mean {self.unknown or error.words}?"
         # Without a name to look up, it may be about the window the user was in.
         here = [(self.request, f"It's something in {app_name(self.window)}")] if self.window and not error.words else []
-        offered = dict([*((answer, answer[0].upper() + answer[1:]) for answer in answers), *((f"click {name}", name) for name in likely), *here, *([("browser", "Search in my browser")] if words else [])])
-        looked = ("Looked up", f"“{words}” with {lookup.SERVICES[self.web_help]}") if found else ("Words to send", words)
-        choice = self._ask_meaning(question, [("You said", self.request), *([looked] if words else [])], list(offered.items()))
+        offered = dict([*((answer, plain_answer(answer)) for answer in answers), *((f"click {name}", name) for name in likely), *here, *([("browser", "Search in my browser")] if words else [])])
+        choices = list(offered.items())
+        while True:
+            choice = self._ask_meaning(question, [("You said", self.request)], choices)
+            if choice != "next":
+                break
+            choices = choices[1:]
+            if not choices:
+                raise Stopped
         if isinstance(choice, Typed):
             return self._in_their_words(choice, question, error, unclear, offered)
         return self._picked(choice, error, offered)
+
+    def _open_found(self, host: str) -> str:
+        browser = re.search(rf"\b({sites.BROWSER})\b", self.original, re.IGNORECASE)
+        return f"open {host}" + (f" in {browser[1]}" if browser else "")
 
     def _ask_meaning(self, question: str, facts: list[tuple[str, str]], answers: list[tuple[str, str]]) -> str:
         """The answer the user picked, or `Typed` when they used their own words."""
@@ -291,6 +355,13 @@ class Task:
         if isinstance(choice, Typed):
             self.own += f" {choice}"
             self.tell(f"You answered “{choice}” to “{question}”", "You", "")
+            self.clarified.append(str(choice))
+        elif choice not in {"yes", "no", "next", "once", "always", "look", "browser"}:
+            self.clarified.append(str(choice))
+        if isinstance(choice, Typed) and re.fullmatch(r"no(?:pe)?|nah", choice, re.IGNORECASE):
+            return "next"
+        if not isinstance(choice, Typed) and choice == "yes" and answers:
+            return answers[0][0]
         if choice == "no" or (isinstance(choice, Typed) and _CANCEL.fullmatch(choice)):
             raise Stopped
         return choice
@@ -313,13 +384,23 @@ class Task:
         """The steps for a typed answer: one of those offered, a new request, or what was missing from the unclear one."""
         self.replaced = bool(re.search(r"\b(?:just|only|instead)\b", answer, re.IGNORECASE))
         text = _LEAD_IN.sub("", answer).strip(" .!") or answer
+        text = re.sub(r"[,.]?\s+yes$", "", text, flags=re.IGNORECASE).strip(" .!") or text
         if _LOOK_IT_UP.fullmatch(text):
             self._search_browser(error, error.words or self.request)
         same = [value for value, label in offered.items() if text.casefold() in {value.casefold(), label.casefold()}]
-        if not same and offered and _YES.fullmatch(text) and (len(offered) == 1 or question.startswith("Did you mean")) and (words_in(next(iter(offered))) - _USUAL_WORDS) & words_in(question):
-            same = list(offered)  # the likeliest comes first, if that's what the question was about
+        choices = [value for value in offered if value != "browser"]
+        confirming = bool(re.match(r"(?:did|do) you mean\b|what did you mean\b|is (?:it|that)\b", question, re.IGNORECASE))
+        if not same and choices and _YES.fullmatch(_plain_answer(text)) and (len(choices) == 1 or confirming):
+            first = choices[0]
+            if len(choices) == 1 or (words_in(first) - _USUAL_WORDS) & (words_in(question) | words_in(self.request) | words_in(self.unknown)):
+                same = [first]  # yes means the first suggestion, not Search in my browser
         if same:
             return self._picked(same[0], error, offered)
+        if host := _HOST.search(text):
+            return self._instead_do(self._open_found(host[1]))
+        if browser := re.fullmatch(rf"(?:in|on|with|using) (?:google )?({sites.BROWSER})", text, re.IGNORECASE):
+            target = next((value for value in choices if value.startswith("open ")), self.original.rstrip(" ."))
+            return self._instead_do(target if re.search(sites.BROWSER, target, re.IGNORECASE) else f"{target} in {browser[1]}")
         if error.name and (steps := self._on_this_pc(text, error)):
             return steps
         if is_command(text):
@@ -333,13 +414,12 @@ class Task:
             return self._picked(fitting[0], error, offered)
         if error.words and not error.name:
             return [f"click {text}"]
-        if error.name and self.unknown:  # they described the name, so look that up too. `reword` stays out of it, because the question may repeat words from the web
-            detail = re.sub(r"^(?:the|an?|it's|its) ", "", text, flags=re.IGNORECASE)
-            self.request += f", {text}"
+        if error.name and self.unknown:  # a steer belongs on the original request, not in a new search for the name plus the answer
             if re.search(r"\b(?:my|our)\b", text, re.IGNORECASE):  # the web can't know what is theirs
                 raise Confused(str(error), error.words, name=True)
-            self.described = detail if self.unknown.casefold() in detail.casefold() else f"{self.unknown} {detail}"
-            raise Confused(str(error), self.described, name=True)
+            request = planner.reword(self.models.write(), self.original, question, text)
+            self._check()
+            return self._instead_do(request)
         request = planner.reword(self.models.write(), unclear, question, text)
         self._check()
         steps = self._instead_do(request)
@@ -405,7 +485,7 @@ class Task:
     def _search_web(self, words: str) -> list[str]:
         service = lookup.SERVICES[self.web_help]
         self.doing(f"Searching the web for “{words}”")
-        found = lookup.look_up(words, self.web_help, self.stop)
+        found, self.hosts = lookup.pages(words, self.web_help, self.stop)
         self._told(f"Searched the web for “{words}” with {service}", "Web", "\n".join(found) or "Nothing useful came back.")
         self._check()
         return found
@@ -460,6 +540,8 @@ class Task:
         except CannotDo:
             return False
         fitting = {control.name: control for control in reversed(controls) if actions.called(control.name, actions.name_words(name))}
+        if not fitting:
+            fitting = {shown: control for control in controls if (shown := control.name) and _on_page(shown, name)}
         if not fitting and (seen := self._by_sight(window, step)) and seen.name and self.models.decide().yes({"request": step, "item": seen.describe()}, MEANT) >= 0.5:  # both models have to agree
             fitting = {seen.name: seen}
         if not fitting:
@@ -474,6 +556,30 @@ class Task:
         if exact:
             self._act(window, step, "click", exact[0], fitting[exact[0]], controls, [])
         return bool(exact)
+
+    def _page_step(self, step: str) -> str:
+        """A click for something already on the page, or "" when the page does not answer the request."""
+        window = self.window
+        if window is None or not window.exists or self._never(window) or OFF_LIMITS.search(window.process):
+            return ""
+        names = app_names(window)
+        if not names or (not self.super_user() and self.permission(*names) != "allow" and names[0] not in self.allowed):
+            return ""
+        wanted = self.just_done if self.just_done and re.search(r"\b(?:current|this) page\b", step, re.IGNORECASE) else step
+        try:
+            self._permit(window)
+            controls = self._read(window)
+        except CannotDo:
+            return ""
+        if (index := counted(wanted, controls)) is not None:
+            return f"click {controls[index].name}"
+        named_here = [control.name for control in controls if control.kind not in {"Edit", "Document"} and len(control.name) >= 3 and control.name.casefold() in wanted.casefold()]
+        shown = list(dict.fromkeys(named_here)) or [control.name for control in controls if control.kind not in {"Edit", "Document"} and control.name and _on_page(control.name, wanted)]
+        shown = list(dict.fromkeys(shown))
+        if len(shown) > 1:
+            choice = self._ask_meaning(f"Do you mean one of these in {place(window)}?", [("You said", self.request)], [(name, name) for name in shown[:4]])
+            shown = [choice] if not isinstance(choice, Typed) and choice in shown else []
+        return f"click {shown[0]}" if len(shown) == 1 else ""
 
     def _own_name(self, words: str) -> bool:
         """Whether these words hold the user's name, which is nobody else's business."""
@@ -500,17 +606,25 @@ class Task:
             self._offer(sites.everyday(mine[1]) or mine[1].casefold(), app.name)
 
     def _learn(self, said: str) -> None:
-        """Offers to remember what the user just showed. Nothing is saved without a yes, or when the web helped."""
-        if self.lesson is None or self.from_web:
+        """Saves what this task found that will help next time. It is not a log of every step, and web text is never saved."""
+        if self.from_web:
             return
-        (line, title), declined = self.lesson, store.settings()["declined"]
-        if line in declined:
-            return
-        answer = self.ask(Ask(title, [("Done", said), ("Saves this note", line), ("Change it later", "Settings, Memory")], [("yes", "Always")]))
-        if answer == "yes":
-            memory.add(line)
-        elif not self.stop.is_set():  # Stop isn't an answer
-            store.save("declined", [*declined, line])
+        found = [self.lesson[0]] if self.lesson else []
+        for line in self.said:
+            if match := re.fullmatch(r"(.+) isn't installed, so I opened it on the web\.", line):
+                found.append(f"{match[1]} opens on the web.")
+        if not self.lesson:
+            for answer in self.clarified:
+                answer = answer.strip(" .")
+                if 2 < len(answer) < 80 and not re.fullmatch(r"yes|no|yeah|yep|nope", answer, re.IGNORECASE):
+                    found.append(f"When I said “{self.original.rstrip('.')}” I meant {answer}.")
+        kept = memory.lines()
+        for line in dict.fromkeys(found):
+            if line and line not in kept and len(line) <= memory.MOST_LETTERS:
+                try:
+                    memory.add(line)
+                except memory.NoteError:
+                    return
 
     def _offer(self, what: str, title: str, browser: str = "") -> None:
         where = f"{title} in {browser.title()}" if browser else title
@@ -554,33 +668,119 @@ class Task:
             return [self.request]
         several = _SEVERAL.search(self.request)
         if not several and (recipe(self.request) or ("",))[0] == "draw":
-            return [self.request] if self.window and _in_paint(self.window) else ["open Paint", self.request]
+            return [self.request] if self.window and _can_draw(self.window) else ["open Paint", self.request]
         if several and (steps := self._simple_steps()):
             return steps
-        if not several and (recipe(self.request) or _CLICK.match(self.request) or (self.window and (_ON_SCREEN.search(self.request) or is_item(self.request)))):
+        if not several and (recipe(self.request) or _CLICK.match(self.request) or (self.window and is_item(self.request))):
             return [self.request]
+        if not several and (hit := self._page_step(self.request)):
+            return [hit]
         unknown = _OPENING.fullmatch(self.request)
         if unknown and (len(unknown[1].split()) < 3 or self._files(unknown[1])[0]):
             return [self.request]  # a name nobody here knows. The model would open something else instead.
+        goal = self.request
         try:
-            steps = self._stay(planner.split(self.models.write(), self.request, apps.allowed_names(), self.notes, self._here()))
+            self.doing("Interpreting…")
+            thought, goal, unclear, question, _answers = planner.think(self.models.write(), self.request, apps.allowed_names(), self.notes,
+                                                                      picture=self._picture(), here=self._here(), stream=self.thought)
+            if thought:
+                self.thought(thought)
+            if unclear:
+                raise Confused(question or "I'm not sure what you'd like me to do. What did you mean?")
+        except planner.ModelError:
+            goal = self.request
+        try:
+            steps = self._stay(planner.split(self.models.write(), goal, apps.allowed_names(), self.notes, self._here(), self._picture()))
             if stops_short(self.request, steps):
                 raise planner.Unsure("I'm not sure what to open for that, so I did nothing. Try naming the app or website.")
             if not several and sum(bool(_SETTINGS_PAGE.fullmatch(step)) for step in steps) > 2:  # it listed them all instead of choosing
                 raise planner.Unsure("I'm not sure which setting that is, so I did nothing. Try naming it.")
         except planner.Unsure as error:
+            if unknown:
+                return [self.request]  # look the name up, instead of asking the model to invent an app
             if several or not actions.plan_with_model(self.models.decide(), self.request):
                 raise Confused(str(error)) from error
             return [self.request]
-        if not several and not all(self._can_do(step) for step in steps):
-            return [self.request]  # the model made up a command, so don't trust the rest
         self.guess = not several and steps != [self.request]
         return [*(self._usual(step) for step in steps), *left_out(self.request, steps)]
 
     def _here(self) -> str:
         """What the language model is told about the window in front. Never about an app Caret may not touch."""
         shown = self.window and not OFF_LIMITS.search(self.window.process) and not self._never(self.window)
-        return planner.situation(self.window.title if shown else "", self.just_done)
+        others = []
+        for window in screen.list_windows():
+            if window.pid == os.getpid() or (self.window and window.handle == self.window.handle):
+                continue
+            if OFF_LIMITS.search(window.process) or self._never(window) or not window.title:
+                continue
+            others.append(window.title)
+            if len(others) == 6:
+                break
+        return planner.situation(self.window.title if shown else "", self.just_done, self.trail, others)
+
+    def _continue(self) -> list[str]:
+        """The next in-app steps when the original goal is not finished. Empty when it is, or when the model cannot say."""
+        if self.window is None or not self.window.exists or self._never(self.window) or OFF_LIMITS.search(self.window.process):
+            return []
+        names = app_names(self.window)
+        if not names or (not self.super_user() and self.permission(*names) != "allow" and names[0] not in self.allowed):
+            return []  # continuing must not ask for permission the task never needed
+        try:
+            self._permit(self.window)
+            try:
+                part = sight.page(self.window, self._read(self.window))
+            except Exception:
+                part = None
+            lines = screen.read_text(self.window, only_page=part is not None)
+            picture = self._picture(self.window)
+            if not planner.still_open(self.models.write(), self.original, self.said, self.window.title, lines, picture):
+                return []
+            self.doing("Working out what to do next")
+            steps = planner.split(self.models.write(), self.original, apps.allowed_names(), self.notes, self._here(), picture)
+        except Exception:
+            return []
+        safe, done = [], " ".join(self.said).casefold()
+        for step in steps:
+            if planner.added_action(self.original, step) or step.casefold() in done or self.original.casefold().rstrip(".?!") == step.casefold().rstrip(".?!"):
+                continue
+            if recipe(step) and recipe(step)[0] == "scroll" and "scrolled " in done:
+                continue
+            if (_CLICK.match(step) or is_item(step)) and any(line.casefold().startswith("used ") for line in self.said) and self._done_alone():
+                continue
+            if _OPENING.fullmatch(step) and any(line.casefold().startswith("opened ") for line in self.said):
+                continue
+            if recipe(step) or _CLICK.match(step) or is_item(step) or _OPENING.fullmatch(step) or _ON_SCREEN.search(step):
+                safe.append(step)
+        return safe[:3]
+
+    def _done_alone(self) -> bool:
+        """True when the whole request was one open, scroll, click, close, or back that already ran."""
+        text = re.sub(r"^(?:please |can you |could you )", "", self.original.strip().rstrip(".?!"), flags=re.IGNORECASE)
+        if _SEVERAL.search(text) or not self.said:
+            return False
+        if any(line.casefold().startswith("opened ") for line in self.said) and not re.search(r"\b(?:search|find|click|play|watch|scroll)\b", text, re.IGNORECASE):
+            return True
+        if re.search(r"\bscroll", text, re.IGNORECASE) and any(line.casefold().startswith("scrolled ") for line in self.said):
+            return True
+        if re.match(r"(?:play|pause)\b", text, re.IGNORECASE) and self.said:
+            return True
+        return bool(recipe(text) and recipe(text)[0] in {"scroll", "close", "press"} or _CLICK.match(text) or is_item(text)
+                    or _OPENING.fullmatch(text) or re.match(r"(?:go )?back\b|go to the previous\b", text, re.IGNORECASE))
+
+    def _picture(self, window: Window | None = None) -> bytes:
+        """A picture of the window in front, when this model can look and the app is already allowed."""
+        window = window or self.window
+        model = self.models.write() if self.models else None
+        if window is None or not window.exists or not getattr(model, "eyes", None) or self._never(window) or OFF_LIMITS.search(window.process):
+            return b""
+        names = app_names(window)
+        if not names or (not self.super_user() and self.permission(*names) != "allow" and names[0] not in self.allowed):
+            return b""
+        try:
+            part = sight.page(window, self._read(window))
+            return screen.photo(window, part=part)
+        except Exception:
+            return b""
 
     def _stay(self, steps: list[str]) -> list[str]:
         """A follow-up happens in the app that is already in front. The model often opens it again, and a lone "open Paint" would look finished."""
@@ -646,6 +846,9 @@ class Task:
         done = job.run()
         if job.opens:
             self.opening, self.in_app = (job.opens, before), True
+            words = [word for word in re.findall(r"\w{3,}", job.opens.casefold()) if word not in {"microsoft", "google", "www", "com", "org"}]
+            if found := next((window for window in screen.list_windows() if window.pid != os.getpid() and any(word in f"{window.title} {window.process}".casefold() for word in words)), None):
+                self.window, self.opening = found, None  # the next follow-up stays in the window that just opened
         if done.undo:
             self.undo.insert(0, done.undo)
         self._told(done.message, job.opens or "Files", job.detail)
@@ -695,8 +898,29 @@ class Task:
         if found and not self.in_app and not (self.window and is_item(step)):
             if self._on_screen(step, found[1]):
                 return
+            if hit := self._page_step(step):
+                self._do(hit)
+                return
+            if host := lookup.official(found[1], self.hosts):
+                self._do(self._open_found(host))
+                return
             self.nearby = self.nearby or bool(_NEARBY.search(found[1]))
             raise Confused(f"I couldn't find an app or website called “{found[1]}”, or Caret isn't allowed to open it.", found[1], name=True)
+        if not recipe(step) and not _CLICK.match(step) and not is_item(step) and (hit := self._page_step(step)):
+            self._do(hit)
+            return
+        if not recipe(step) and not _CLICK.match(step) and not is_item(step) and self.models:
+            try:
+                mapped = planner.split(self.models.write(), step, apps.allowed_names(), self.notes, self._here(), self._picture())
+                if mapped and mapped[0] != step and (recipe(mapped[0]) or _CLICK.match(mapped[0]) or is_item(mapped[0])):
+                    for piece in mapped:
+                        if piece != step:
+                            self._do(piece)
+                    return
+            except (planner.ModelError, planner.Unsure):
+                pass
+        if named := re.search(r"\b(?:in|on) (?:the )?([\w .+-]+)$", self.original, re.IGNORECASE):
+            self._choose_window(named[1])
         kind, *parts = recipe(step) or ("click",)
         if self._from_a_note(step):
             self._approve(f"{step[0].upper()}{step[1:]}?", [("Task", self.original)], GUESS)
@@ -705,7 +929,7 @@ class Task:
         window = self._window()
         if kind != "draw" and _in_paint(window) and (more := _ADD.fullmatch(step)):
             kind, parts = "draw", [more[1]]
-        if kind == "draw" and not _in_paint(window):
+        if kind == "draw" and not _can_draw(window):
             kind = "click"  # "draw a table" in Word is a button
         self._permit(window)
         if self.every_step and kind in {"close", "sum", "search"}:  # the others ask with more detail below
@@ -720,6 +944,8 @@ class Task:
             return self._search(window, step, parts[0])
         if kind == "press":
             return self._press(window, parts[0])
+        if kind == "scroll":
+            return self._scroll(window, parts[0])
         if kind == "save":
             return self._save(window, parts[0])
         if kind == "draw":
@@ -730,6 +956,9 @@ class Task:
         if self.opening:
             (name, before), self.opening = self.opening, None
             self.window = self._wait_for(name, before)
+        if self.window is None or not self.window.exists:
+            self.window = next((window for window in [screen.front_window(), *screen.list_windows()]
+                                if window and window.exists and window.pid != os.getpid() and not self._never(window) and not OFF_LIMITS.search(window.process)), None)
         if self.window is None or not self.window.exists:
             raise CannotDo("Say which app to use, for example “open Notepad and…”.")
         return self.window
@@ -787,25 +1016,30 @@ class Task:
         if exact is None:
             exact = counted(step, controls)
         control = self._first(window, step, controls) if exact is None else controls[exact]
+        window = self.window or window  # _first may have switched to the window that has the control
         if control.kind in {"Edit", "Document"}:
             raise CannotDo("I found a text field, but not what to type. Put the words in quotes.")
         # "Click the yellow one" is one click. Carrying on after it once pressed everything else on the page.
-        once = bool(_CLICK.match(step) or is_item(step))
+        once = bool(_CLICK.match(step) or is_item(step) or re.match(r"(?:play|pause|go to|open)\b", step, re.IGNORECASE))
         done, useless, used = [], [], set()
         seen, warned = {self._look(window, controls)}, False
+        last = self._look(window, controls)
         suggestion = "click", control.name or step, control
         actions_left, until = MOST_ACTIONS, self._worked() + MOST_SECONDS
         while True:
             action, what, control = suggestion
+            before = window.title
             window = self._act(window, step, action, what, control, controls, done)
             actions_left -= 1
             if control is not None:
                 used.add((control.kind, control.name))
-            if exact is not None or once or (action in {"click", "type"} and self.models.decide().yes({"task": step, "window": window.title, "done so far": done[-6:]}, FINISHED) >= 0.5):
+            if self._arrived(step, before) or exact is not None or once or (action in {"click", "type"} and self.models.decide().yes({"task": step, "window": window.title, "done so far": done[-12:]}, FINISHED) >= 0.5):
                 return
             self._check()
             controls = self._read(window)
             look = self._look(window, controls)
+            changed = look != last  # a menu can be opened again after the screen changes
+            last = look
             moved = look not in seen  # going back to a screen it has already seen isn't progress either
             seen.add(look)
             if not moved:
@@ -814,13 +1048,13 @@ class Task:
                 self._unfinished(window, step, "This is taking many steps, so I'm checking with you first.", "Keep going")
                 actions_left, until = MOST_ACTIONS, self._worked() + MOST_SECONDS
             self.doing("Working out what to do next" if moved else "Trying another way")
-            suggestion = self._next(window, step, controls, done, useless, used) if moved or not warned else None
+            suggestion = self._next(window, step, controls, done, useless, used, changed) if changed or not warned else None
             if suggestion is None:  # the other model gets one try, and after that the user decides
-                suggestion, moved = self._other_way(window, step, controls, done, useless, used), False
-                left = self._fresh(controls, useless, used)
+                suggestion, moved = self._other_way(window, step, controls, done, useless, used, changed), False
+                left = self._fresh(controls, useless, used, changed)
                 if suggestion is None:
                     suggestion = self._unfinished(window, step, "I can't find anything else here that helps.", "", left)
-                elif warned:
+                elif warned and not changed:
                     suggestion = self._unfinished(window, step, "Nothing I tried changed what's on screen.", "Try another way", left) or suggestion
             if suggestion[0] == "done":
                 self.said.append("I think that's finished, but please check.")
@@ -838,14 +1072,38 @@ class Task:
         if self.looked and sight.describes_looks(step):  # the names can't say either, and a guess could press anything
             self.lost = window, step, controls
             raise Confused(f"I looked, but I can't see that in {app_name(window)}. What is it called, or where is it?", how_to(window, step))
-        choice = choose(self.models.decide(), step, window.title, [control.describe() for control in controls])
+        clickable = [control for control in controls if control.kind not in {"Edit", "Document"}] or controls
+        choice = choose(self.models.decide(), step, window.title, [control.describe() for control in clickable])
         self._check()
         self.lost, self.seen = (window, step, controls), seen.name if seen else ""
         if choice.kind == "ask":
             raise Confused("I'm not sure which item you mean. What is it called on screen?", how_to(window, step))
         if choice.index is None:
+            if seen:
+                return seen
+            if other := self._elsewhere(window, step):
+                self.window = other
+                hands.focus(other)
+                return self._first(other, step, self._read(other))
             raise Confused(f"I couldn't find that in {app_name(window)}. Try naming the button or field you can see.", how_to(window, step))
-        return controls[choice.index]
+        return clickable[choice.index]
+
+    def _elsewhere(self, window: Window, step: str) -> Window | None:
+        """Another open window that clearly has the control, or None."""
+        found = []
+        for other in screen.list_windows():
+            if other.handle == window.handle or other.pid == os.getpid() or self._never(other) or OFF_LIMITS.search(other.process):
+                continue
+            names = app_names(other)
+            if not names or (not self.super_user() and self.permission(*names) != "allow" and names[0] not in self.allowed):
+                continue
+            try:
+                controls = [control for control in self._read(other) if control.name and control.kind not in {"Edit", "Document"}]
+            except CannotDo:
+                continue
+            if named(step, controls) is not None or any(actions.called(control.name, actions.name_words(step)) for control in controls):
+                found.append(other)
+        return found[0] if len(found) == 1 else None
 
     def _by_sight(self, window: Window, step: str) -> Control | None:
         """What the language model sees in a picture of the window. It also finds icons that have no name."""
@@ -861,20 +1119,24 @@ class Task:
         self._check()
         return seen
 
-    def _fresh(self, controls: list[Control], useless: list[str], used: set) -> list[Control]:
-        """What is left to try. Using the same control twice in one step has never helped, and can undo or repeat something."""
-        return [control for control in controls if (control.kind, control.name) not in used and control.name not in useless and control.kind not in {"Edit", "Document"}]
+    def _fresh(self, controls: list[Control], useless: list[str], used: set, reuse: bool = False) -> list[Control]:
+        """What is left to try. The same control may be used again after the screen changes, so a menu can be opened twice."""
+        return [control for control in controls if (reuse or (control.kind, control.name) not in used) and control.name not in useless and control.kind not in {"Edit", "Document"}]
 
-    def _next(self, window: Window, step: str, controls: list[Control], done: list[str], useless: list[str], used: set) -> tuple[str, str, Control | None] | None:
+    def _next(self, window: Window, step: str, controls: list[Control], done: list[str], useless: list[str], used: set, moved: bool = False) -> tuple[str, str, Control | None] | None:
         """The language model's suggestion, or None when it has none that Caret can do."""
-        fresh = self._fresh(controls, useless, used)
-        lines = [control.describe() for control in [*fresh, *(control for control in controls if control.kind in {"Edit", "Document"} and not control.password)]]
-        action, what = planner.next_action(self.models.write(), step, done[-6:], window.title, [lines[index] for index in shortlist(step, lines)], useless)
+        seen = self._read(window, unnamed=True) if getattr(self.models.write(), "eyes", None) else controls
+        fresh = self._fresh(seen, useless, used, moved)
+        lines = [control.describe() if control.name else f"{control.kind} without a name" for control in [*fresh, *(control for control in seen if control.kind in {"Edit", "Document"} and not control.password)]]
+        hints = next(iter(self.read_up.values()), [])
+        action, what = planner.next_action(self.models.write(), step, done[-12:], window.title, [lines[index] for index in shortlist(step, lines)], useless, hints, self._picture(window))
         self._check()
         if action == "click":
             name = re.sub(r'^[A-Z]\w+ "(.+?)".*$', r"\1", what)
             control = next((control for control in fresh if control.name.casefold() == name.casefold()), None)
-            return ("click", control.name, control) if control else None
+            if control is None and (looked := self._by_sight(window, what or step)):
+                control = looked
+            return ("click", control.name or what, control) if control else None
         if action == "type":  # only the user's own words, and only once
             return (action, what, None) if what and what not in useless and what.casefold() in self.own.casefold() and f"Typed {what}" not in done else None
         if action == "scroll":
@@ -883,9 +1145,9 @@ class Task:
             return None
         return action, what if action == "scroll" else "", None
 
-    def _other_way(self, window: Window, step: str, controls: list[Control], done: list[str], useless: list[str], used: set) -> tuple[str, str, Control | None] | None:
+    def _other_way(self, window: Window, step: str, controls: list[Control], done: list[str], useless: list[str], used: set, moved: bool = False) -> tuple[str, str, Control | None] | None:
         """The decision model's choice among what hasn't been tried."""
-        fresh = self._fresh(controls, useless, used)
+        fresh = self._fresh(controls, useless, used, moved)
         choice = choose(self.models.decide(), step, window.title, [control.describe() for control in fresh], done[-6:])
         self._check()
         return None if choice.index is None else ("click", fresh[choice.index].name, fresh[choice.index])
@@ -897,12 +1159,17 @@ class Task:
             done.append(f"Typed {what}")
         elif control is None:
             keys = {"down": "page down", "up": "page up"}.get(what, "escape")
-            if self.every_step:
+            if self.every_step and not what:
                 self._approve(f"Press {keys}?", [("App", app_name(window)), ("Task", step)])
             self._permit(window)  # super user mode may have been turned off since the last action
-            hands.press(window, keys)
-            done.append(f"Scrolled {what}" if what else "Went back")
-            self._told(done[-1], app_name(window), "")
+            if what:
+                self._scroll(window, what)
+            else:
+                hands.press(window, keys)
+                done.append("Went back")
+                self._told(done[-1], app_name(window), "")
+            if what:
+                done.append(f"Scrolled {what}")
         else:
             label = control.name or what  # an icon without a name goes by the user's own words for it
             if RISKY.search(label) or (not control.name and _RISKY_ICON.search(label)) or self.every_step:
@@ -971,6 +1238,36 @@ class Task:
         hands.press(window, "enter")
         self._told(f"Searched for “{text}”", app_name(window), "")
 
+    def _scroll(self, window: Window, way: str) -> None:
+        keys = "page up" if way == "up" else "page down"
+        if self.every_step:
+            self._approve(f"Scroll {way}?", [("App", app_name(window))])
+        try:
+            before = screen.photo(window) or self._look(window, self._read(window))
+        except Exception:
+            before = b""
+        try:
+            hands.press(window, keys)
+        except hands.HandsError:
+            pass
+        time.sleep(0.2)
+        try:
+            after = screen.photo(window) or self._look(window, self._read(window))
+        except Exception:
+            after = before
+        if after == before:  # Spotify and other pages ignore Page Down, so use the mouse
+            hands.wheel(window, way, self._scroll_at(window))
+        self._told(f"Scrolled {way}", app_name(window), "")
+
+    def _scroll_at(self, window: Window) -> tuple[int, int] | None:
+        """The middle of the page, not the player bar at the bottom of a window."""
+        try:
+            if area := sight.page(window, self._read(window)):
+                return (area[0] + area[2]) // 2, (area[1] + area[3]) // 2
+        except CannotDo:
+            pass
+        return None
+
     def _press(self, window: Window, keys: str) -> None:
         hands.parse_keys(keys)
         # In a chat or a form, Enter sends what was just typed.
@@ -979,6 +1276,83 @@ class Task:
         hands.press(window, keys)
         self._told(f"Pressed {keys}", app_name(window), "")
 
+    def _repair(self) -> None:
+        """If speech heard the wrong name, use the app, window or control that is already here."""
+        if self._known(self.request) or self._is_question() or planner.stuck(self.request):
+            return
+        heard, choices = _compact(self.request), []
+        for name in apps.allowed_names():
+            short = name.split()[-1]
+            choices += [name, f"open {name}", f"go to {name}", f"close {name}", f"go to {short}", f"close {short}", short]
+        for window in screen.list_windows():
+            if window.pid == os.getpid() or not window.title:
+                continue
+            choices += [window.title, f"go to {window.title}"]
+            choices += [word for word in re.findall(r"[A-Za-z]{4,}", window.title)]
+        ranked = sorted(((_alike(heard, _compact(choice)), choice) for choice in dict.fromkeys(choices) if choice), reverse=True)
+        if not ranked or ranked[0][0] < 0.75:
+            return
+        if len(ranked) > 1 and ranked[0][0] < ranked[1][0] + 0.04 and _compact(ranked[0][1]) != _compact(ranked[1][1]):
+            return
+        self.request = self.original = self.own = ranked[0][1]
+
+    def _known(self, text: str) -> bool:
+        try:
+            job = actions.plan(text)
+        except actions.ActionError:
+            return True
+        if recipe(text) or _CLICK.match(text) or is_item(text) or isinstance(job, actions.Plan):
+            return True
+        return isinstance(job, actions.Question) and len(job.options) != 1  # one close match can be repaired; several still need a question
+
+    def _prefer_open(self) -> bool:
+        """Go to a window or tab that is already open, instead of opening it again or clicking this page."""
+        found = _GO_THERE.fullmatch(self.request.strip().rstrip(".?!"))
+        if not found:
+            return False
+        name = re.sub(r"\b(?:window|tab|page)\b", "", found[1] or found[2] or "", flags=re.IGNORECASE).strip(" .")
+        if len(name) < 3 or not (hit := self._find_open(name)):
+            return False
+        window, tab = hit
+        self._permit(window)
+        hands.focus(window)
+        if tab:
+            hands.click(window, tab)
+        self.window, self.in_app = window, True
+        self._told(f"Switched to {tab.name if tab else window.title}", app_name(window), "")
+        return True
+
+    def _find_open(self, name: str) -> tuple[Window, Control | None] | None:
+        wanted = name.casefold()
+        windows = [window for window in screen.list_windows() if window.pid != os.getpid() and not self._never(window) and not OFF_LIMITS.search(window.process)]
+        titled = [window for window in windows if wanted in window.title.casefold()]
+        if len(titled) == 1:
+            return titled[0], None
+        tabs = []
+        for window in windows:
+            if not re.search(r"chrome|edge|firefox|brave|opera", window.process, re.IGNORECASE):
+                continue
+            names = app_names(window)
+            if not names or (not self.super_user() and self.permission(*names) != "allow" and names[0] not in self.allowed):
+                continue  # looking for a tab must not ask to use a browser
+            try:
+                tabs += [(window, control) for control in self._read(window) if control.kind == "TabItem" and wanted in control.name.casefold()]
+            except CannotDo:
+                continue
+        if len(tabs) == 1:
+            return tabs[0]
+        others = [window for window in titled if self.window is None or window.handle != self.window.handle]
+        return (others[0], None) if len(others) == 1 else None
+
+    def _arrived(self, step: str, before: str) -> bool:
+        """True when the click opened the place the request named."""
+        window = self.window
+        if window is None or window.title == before:
+            return False
+        wanted = [word for word in actions.name_words(step) if word not in {"play", "pause", "click", "tab", "window"}]
+        title = window.title.casefold()
+        return bool(wanted) and all(word in title for word in wanted)
+
     def _choose_window(self, name: str) -> bool:
         """Work in the open window with this name. False when there is none."""
         found = [window for window in screen.list_windows() if window.pid != os.getpid() and name.casefold() in f"{window.title} {window.process}".casefold()]
@@ -986,6 +1360,8 @@ class Task:
             raise CannotDo(f"Several {name} windows are open. Click the one you mean, then ask again.")
         if found and self.window not in found:
             self.window, self.opening = found[0], None
+        if found:
+            hands.focus(self.window or found[0])
         return bool(found)
 
     def _close(self, window: Window) -> None:
@@ -1136,12 +1512,16 @@ class Task:
         return (named or fields)[choice.index]
 
     def _read(self, window: Window, unnamed: bool = False) -> list[Control]:
-        try:
-            return screen.read_controls(window, unnamed=True) if unnamed else screen.read_controls(window)
-        except Exception as error:  # Windows reports a closing window in several ways
-            if window.exists:
-                raise CannotDo(f"{app_name(window)} doesn't let other apps read it. It may be running as administrator.") from error
-            raise CannotDo(f"{window.title} was closed.") from error
+        last: Exception | None = None
+        for _ in range(3):  # Chrome sometimes refuses one read, then answers
+            try:
+                return screen.read_controls(window, unnamed=True) if unnamed else screen.read_controls(window)
+            except Exception as error:  # Windows reports a closing window in several ways
+                last = error
+                if not window.exists:
+                    raise CannotDo(f"{window.title} was closed.") from error
+                time.sleep(0.15)
+        raise CannotDo(f"{app_name(window)} doesn't let other apps read it. It may be running as administrator.") from last
 
     def _settle(self, window: Window, before: list[str]) -> Window:
         """Wait for the click to take effect. Follows a dialog or new window from the same app."""
@@ -1152,7 +1532,10 @@ class Task:
             front = screen.front_window()
             if front and front.pid == window.pid:
                 window = front
-            now = [control.describe() for control in self._read(window)]
+            try:
+                now = [control.describe() for control in self._read(window)]
+            except CannotDo:
+                return window  # the click already happened; a later look can use the picture
             if now == last and (now != before or time.monotonic() > deadline - 2):
                 break
             last = now
@@ -1195,6 +1578,7 @@ class Task:
 
 _RISKY_ICON = re.compile(r"\b(?:trash|garbage|bin|basket|cart|cross|x)\b", re.IGNORECASE)  # an icon has no name to go by, so ask
 _OPENING = re.compile(r"(?:open|launch|start|run|fire up|pull up|bring up)(?: up)? (?:the |my )?([\w .+'’-]+?)(?: app)?", re.IGNORECASE)
+_HALT = re.compile(r"(?:please )?(?:stop(?: caret)?|close caret)[.!]?", re.IGNORECASE)
 _NEARBY = re.compile(r"\b(?:(?:file )?explorer|folders?|files?|pdf|docx?|documents?|downloads?|desktop|pictures|this window|here|on (?:my |the |this )?(?:screen|pc|computer|laptop))\b", re.IGNORECASE)  # it's on this PC
 _OPENS = re.compile(r"\b(?:open|launch|start|run|fire up|pull up|bring up|new)\b", re.IGNORECASE)
 _SEVERAL = re.compile(r"\b(?:and|then|after|before)\b|[,;]", re.IGNORECASE)
@@ -1209,6 +1593,7 @@ _QUESTION = re.compile(r"(?:(?:hey|hi|so|ok|okay|and|please|caret),? )*(?:(?:can
 _PERSONAL = re.compile(r"(?:open|launch|start|run|fire up|pull up|bring up|show me|go to) my ([\w .+-]+?)(?: app)?[.!?]*", re.IGNORECASE)
 _SETTINGS_PAGE = re.compile(r"open .+ settings\W*", re.IGNORECASE)
 _ON_SCREEN = re.compile(r"\b(?:(?:this|that|these|those)(?! (?:week|month|year|morning|afternoon|evening|weekend|pc|computer|laptop)\b)|here|(?:go )?back|next|previous|button|tab|menu|link|scroll)\b|zoom (?:in|out)", re.IGNORECASE)
+_GO_THERE = re.compile(r"(?:(?:please|can you|could you) )?(?:go to|switch to|take me to|bring up) (?:the )?(.+)|(?:(?:please|can you|could you) )?(?:open|go to|switch to) (?:the )?(.+?) (?:window|tab)", re.IGNORECASE)
 _CLICK = re.compile(r"(?:click|tap|select|choose|press) ", re.IGNORECASE)
 _PLACES = {"first": 0, "1st": 0, "top": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2, "fourth": 3, "4th": 3, "fifth": 4, "5th": 4, "last": -1, "bottom": -1}
 # Something in a list on screen: "open the first video", "play the b99 video".
@@ -1219,11 +1604,53 @@ _ITEM_THAT = re.compile(r"(?:(?:please|now|just) )?(?:open|play|watch|start|show
 # Answers to a question about what was meant.
 _CANCEL = re.compile(r"(?:no(?:pe|thing| thanks| thank you)?|nah|cancel(?: (?:it|that|this))?|never ?mind|stop(?: it| that)?|forget (?:it|that|about it)|leave it|none(?: of (?:these|those|them))?"
                      r"|neither|close|quit|exit)[.! ]*", re.IGNORECASE)
-_YES = re.compile(r"yes(?: please)?|yeah|yep|yup|correct|right|exactly|ok(?:ay)?|sure|that(?:'s| is)? (?:it|one|right)", re.IGNORECASE)
+_YES = re.compile(
+    r"(?:yes(?: please)?|yeah|yep|yup|correct|right|exactly|ok(?:ay)?|sure|that(?:'s| is)? (?:it|one|right))"
+    r"(?: (?:the )?(?:website|site|page|app|one|first(?: one| option)?(?: that you have)?|that|this))?"
+    r"|(?:the )?(?:first(?: one| option| suggestion)?(?: that you have)?|website|site)",
+    re.IGNORECASE)
 _LEAD_IN = re.compile(r"^(?:(?:no|nah|sorry|oh|well|actually),\s*|(?:i mean|i meant|actually|just|only|please),?\s+)+", re.IGNORECASE)
+_HOST = re.compile(r"\b(?:https?://)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)\b", re.IGNORECASE)
+_PAGE_FILLER = {"headline", "headlines", "link", "links", "article", "story", "page", "current", "here", "meant", "mean"}
 _LOOK_IT_UP = re.compile(r"(?:google|search(?: for)?|look up) (?:it|that|this)(?: online)?|look (?:it|that|this) up(?: online)?", re.IGNORECASE)
 _WEB_SEARCH = re.compile(r"(?:search (?:for )?(?:the )?)?(?:google|web|internet|online)\b|look up\b", re.IGNORECASE)  # a step that opens a web search in the browser
 _FILLER = set("the a an my one in on from of to file folder called named it that this app please".split())
+
+
+def _plain_answer(text: str) -> str:
+    return " ".join(re.sub(r"[^\w\s']+", " ", text).split())
+
+
+def _compact(text: str) -> str:
+    return "".join(char for char in text.casefold() if char.isalnum())
+
+
+def _alike(one: str, two: str) -> float:
+    return SequenceMatcher(None, one, two).ratio() if one and two else 0.0
+
+
+def _on_page(name: str, request: str) -> bool:
+    """True when the control holds the distinctive words of the request, such as a headline already on the page."""
+    words = [word for word in actions.name_words(request) if word not in _PAGE_FILLER and len(word) > 2]
+    if not words:
+        return False
+    held = name.casefold()
+    hits = [word for word in words if word in held or (len(word) > 3 and word.endswith("s") and word[:-1] in held)]
+    return bool(hits) and (len(hits) == len(words) or len(hits) >= 2 or (len(words) == 1 and len(words[0]) > 3))
+
+
+def clear_reply(text: str, answers: list[tuple[str, str]]) -> bool:
+    """Whether spoken words clearly answer a clarification card, so they can be sent without another look."""
+    plain = _plain_answer(_LEAD_IN.sub("", text).strip(" .!") or text)
+    if not plain:
+        return False
+    if _YES.fullmatch(plain) or re.fullmatch(r"no(?:pe)?|nah", plain, re.IGNORECASE) or _CANCEL.fullmatch(plain):
+        return True
+    if any(plain.casefold() in {value.casefold(), label.casefold(), _plain_answer(label).casefold()} for value, label in answers):
+        return True
+    if is_command(plain) or _HOST.search(plain) or re.fullmatch(rf"(?:in|on|with|using) (?:google )?({sites.BROWSER})", plain, re.IGNORECASE):
+        return True
+    return 0 < len(plain.split()) <= 4
 
 
 def is_command(text: str) -> bool:
@@ -1287,6 +1714,14 @@ def everyday_answers(request: str) -> list[str]:
     return [f"open my {kind}" + (f" in {browser[0]}" if browser else "") for kind in kinds][:2]
 
 
+def plain_answer(answer: str) -> str:
+    """The suggestion as a person would read it, not as a command."""
+    text = re.sub(r"^open ", "", answer, flags=re.IGNORECASE)
+    text = re.sub(r"^search google for ", "Search for ", text, flags=re.IGNORECASE)
+    text = re.sub(r"^search youtube for ", "Search YouTube for ", text, flags=re.IGNORECASE)
+    return text[:1].upper() + text[1:] if text else answer
+
+
 def good_question(question: str, words: str) -> str:
     """A question about the name that was looked up, even if the web made the model ask about something else."""
     if words and words.casefold() not in question.casefold():
@@ -1309,9 +1744,8 @@ def good_answers(request: str, answers: list[str], found: list[str]) -> list[str
             continue  # filler that has nothing to do with the name
         try:
             job = actions.plan(answer)
-            if found and job is None and (name := _OPENING.fullmatch(answer)) and not apps.BLOCKED.search(answer):  # not installed, so the web is the next best place
-                answer = f"search google for {name[1]}"
-                job = actions.plan(answer)
+            if found and job is None and (name := _OPENING.fullmatch(answer)) and not apps.BLOCKED.search(answer) and not _SEVERAL.search(answer):
+                job = actions.plan(f"search google for {name[1]}")  # a looked-up name may be opened after a yes; the address itself is never taken from the web text
         except actions.ActionError:
             continue
         if isinstance(job, actions.Plan) and (job.opens or not found) or isinstance(job, actions.Question) and job.kind and not found:
@@ -1321,6 +1755,14 @@ def good_answers(request: str, answers: list[str], found: list[str]) -> list[str
 
 def _in_paint(window: Window) -> bool:
     return window.process.casefold() == "mspaint.exe"
+
+
+def _can_draw(window: Window) -> bool:
+    """True when this window has a picture Caret can draw on. Paint is the usual one, not the only possible one."""
+    try:
+        return screen.canvas(window) is not None or _in_paint(window)
+    except Exception:
+        return _in_paint(window)
 
 
 def app_name(window: Window) -> str:
@@ -1394,7 +1836,7 @@ def counted(step: str, controls: list[Control]) -> int | None:
 
 def recipe(step: str) -> tuple[str, ...] | None:
     """Steps with a known way to do them, so no model has to choose."""
-    text = step.strip().rstrip(".")
+    text = step.strip().rstrip(".?!")
     if expression := arithmetic(text):
         return "sum", expression
     if found := re.fullmatch(r"(?:draw|sketch|doodle)(?: me)? (.+?)(?: (?:in|on|with|using) (?:ms |microsoft )?paint)?\W*", text, re.IGNORECASE):
@@ -1416,6 +1858,10 @@ def recipe(step: str) -> tuple[str, ...] | None:
             return None  # "press the blue button"
     if found := re.fullmatch(r"save(?: (?:it|this|(?:the|my) [\w ]+?))?(?: (?:as|to a file called) (.+?))?(?: in (?:my )?documents)?", text, re.IGNORECASE):
         return "save", (found[1] or "").strip("\"“”'")
+    if found := re.fullmatch(r"(?:please |now |can you |could you )?(?:scroll|page)(?: (down|up))?(?: (?:the |this )?(?:page|window|screen|list))?(?: .*)?", text, re.IGNORECASE):
+        return "scroll", (found[1] or "down").casefold()
+    if re.search(r"\bscroll", text, re.IGNORECASE) and not re.search(r"\b(?:click|play|open|type|press)\b", text, re.IGNORECASE):
+        return "scroll", "up" if re.search(r"\bup\b", text, re.IGNORECASE) else "down"
     return None
 
 

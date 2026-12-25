@@ -66,10 +66,12 @@ Probably not very actively. I vibe-coded it for fun, as a proof of concept. If y
 - Follows on from what you just did. Ask for `open the first video` on a YouTube results page, or `add a tree` to a drawing, and it carries on there.
 - Asks before it deletes, sends, buys, installs or signs in, unless you turn that off.
 - Asks what you meant when it isn't sure. Pick an answer or type your own.
+- Thinks for a moment on a bigger request, shows that thought, and asks before acting when the request is unclear.
+- Lets you speak a request into the bar. The words appear as you talk, and a 2 second pause runs them. The recording stays in memory only until then.
 - Suggests real buttons when it gets lost inside an app, so you don't have to work out what they're called.
 - Finds your files by roughly what they're called. `open my resume` opens `Anupam_s_Resume.pdf` when that folder is in front of you, and asks first when it isn't.
 - [Looks things up](#when-it-doesnt-know-something) on the web when nothing on your PC fits, and the model on your PC reads the results.
-- Remembers how you like things opened, in a plain text file you can edit.
+- Remembers useful findings, such as which calendar you use, in a plain text file you can edit.
 - Skips the AI when it can. Renaming a file doesn't need a neural network.
 
 > [!NOTE]
@@ -82,9 +84,9 @@ You need 64-bit Windows 10 (version 1809 or newer) or Windows 11, and about 7 GB
 1. **[Download the installer](https://github.com/anupampatil44/caret/releases/latest)** and run it. It needs no administrator rights.
 2. If you see **Windows protected your PC**, choose **More info**, then **Run anyway**. This appears because the installer isn't signed. You can [check your download](docs/faq.md#windows-says-windows-protected-your-pc) first.
 3. **Let Caret download its AI models.** This happens once and is about 7 GB, so maybe get a coffee. If Hugging Face is having a slow day, get lunch.
-4. Press **`Alt+Shift+Space`** in any app and say what you want.
+4. Press **`Alt+Shift+Space`** in any app and type or speak what you want. The first time you use the mic, Caret downloads a speech model of about 460 MB.
 
-**`Alt+Shift+Backspace`** stops it, from any app. You can change both shortcuts in **Settings**.
+**`Alt+Shift+Backspace`** stops the current task and puts Caret away, from any app. You can change both shortcuts in **Settings**.
 
 ## Things to say
 
@@ -94,7 +96,7 @@ You need 64-bit Windows 10 (version 1809 or newer) or Windows 11, and about 7 GB
 | **Apps** | `open Notepad, write buy milk and save it as shopping`<br>`open Calculator and work out 45 times 12` |
 | **Web** | `open my email in chrome`<br>`search youtube for lofi beats` |
 | **Windows** | `turn on dark mode`<br>`make it louder`<br>`check for updates` |
-| **Inside an app** | `click Archive`<br>`click the gear icon`<br>`type "see you at noon" in the message field` |
+| **Inside an app** | `click Archive`<br>`click the gear icon`<br>`scroll down`<br>`go to home page`<br>`type "see you at noon" in the message field` |
 | **About what's on screen** | `what am I looking at?`<br>`when is my appointment?`<br>`this isn't working` |
 | **In Paint** | `draw a duck`<br>`draw a car at a traffic signal`<br>`add more detail` |
 | **In your own words** | `the wifi keeps dropping`<br>`jot down buy milk` |
@@ -310,7 +312,7 @@ I'm marking my own homework here. These are small tests, written for this projec
 
 ## Thanks
 
-To [Skydive](https://openai.com/index/meet-skydive/) and [Freefall](https://github.com/walidboulanouar/freefall) for the idea. Caret isn't connected to either. If you want voice, Mac or Linux, or bigger models, try Freefall. And to [llama.cpp](https://github.com/ggml-org/llama.cpp) and the people who made the models, who did the hard part.
+To [Skydive](https://openai.com/index/meet-skydive/) and [Freefall](https://github.com/walidboulanouar/freefall) for the idea. Caret isn't connected to either. If you want Mac or Linux, or bigger models, try Freefall. And to [llama.cpp](https://github.com/ggml-org/llama.cpp) and the people who made the models, who did the hard part.
 
 ## License
 

@@ -40,6 +40,18 @@ def test_a_described_item_is_looked_for_on_screen(desk, monkeypatch):  # noqa: F
     assert result.status == "done" and desk == ["Not the tattoo Jake was expecting"]
 
 
+def test_a_headline_on_the_current_page_is_used_before_the_web(desk, monkeypatch):  # noqa: F811
+    yahoo = Window(2, "Yahoo News - Google Chrome", "chrome.exe", 20)
+    page = [Control("Hyperlink", "NORAD tracks Santa's Christmas Eve flight"), Control("Hyperlink", "2026 Midterm Elections")]
+    monkeypatch.setattr(agent.screen, "read_controls", lambda window: page)
+    monkeypatch.setattr(agent.screen, "front_window", lambda: yahoo)
+    monkeypatch.setattr(agent.screen, "list_windows", lambda: [yahoo])
+    searched = []
+    monkeypatch.setattr(agent.lookup, "pages", lambda words, service, stop: searched.append(words) or ([], []))
+    result, asked = run("open the NORAD tracks headline", Brain(steps=["open YouTube"]), window=yahoo, web_help="parallel")
+    assert result.status == "done" and desk == ["NORAD tracks Santa's Christmas Eve flight"] and searched == [] and asked == []
+
+
 def test_the_blank_check_runs_even_when_the_page_never_answers(monkeypatch):
     api, checked, stuck = Api(), threading.Event(), threading.Event()
     api._float = SimpleNamespace(evaluate_js=lambda script: stuck.wait(5))
@@ -57,6 +69,7 @@ def test_the_blank_check_runs_even_when_the_page_never_answers(monkeypatch):
 
 def test_opened_from_carets_own_window_it_works_in_the_one_behind(monkeypatch):
     api = Api()
+    api._settings["voice_input"] = False  # showing the bar must not start the mic
     own = Window(5, "Caret", "Caret.exe", app.os.getpid())
     monkeypatch.setattr(api, "_push", lambda **changes: None)
     monkeypatch.setattr(api, "_place", lambda shape: None)
@@ -84,3 +97,6 @@ def test_the_model_hears_what_is_in_front_and_what_was_just_done(desk):  # noqa:
         return agent.Task("x", Window(1, "Inbox - Mail", process, 10), None, None, None, lambda *_: permission, None, threading.Event(), just_done="open mail")._here()
     assert told("mail.exe") == "(In front: Inbox - Mail. Just done: open mail)\n"
     assert told("1Password.exe") == told("mail.exe", "never") == "(Just done: open mail)\n"
+    trail = agent.Task("x", Window(1, "Inbox - Mail", "mail.exe", 10), None, None, None, lambda *_: "allow", None, threading.Event(),
+                       just_done="search youtube for news", trail=("open youtube → Opened YouTube",))._here()
+    assert "Earlier: open youtube → Opened YouTube" in trail

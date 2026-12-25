@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from caret.planner import changed_meaning, split
+from caret.planner import changed_meaning, split, think
 from caret.runtime import ModelError
 
 
@@ -10,8 +10,44 @@ class Writer:
     def __init__(self, reply):
         self.reply = reply
 
-    def write(self, messages, shape):
+    def write(self, messages, shape, most=500, picture=b"", think=False, **options):
         return self.reply
+
+
+def test_think_reads_a_clear_plan():
+    reply = json.dumps({"thought": "Open Paint, then draw.", "goal": "draw a duck", "unclear": False, "question": "", "answers": []})
+    assert think(Writer(reply), "draw a duck") == ("Open Paint, then draw.", "draw a duck", False, "", [])
+
+
+def test_think_falls_back_when_the_model_cannot_think():
+    assert think(Writer('{"steps": ["open Paint"]}'), "something to draw with") == ("", "something to draw with", False, "", [])
+
+
+def test_think_sees_the_window_and_the_other_open_apps():
+    seen = []
+
+    class Looking(Writer):
+        def write(self, messages, shape, most=500, picture=b"", think=False, **options):
+            seen.append(messages[-1]["content"])
+            return self.reply
+
+    reply = json.dumps({"thought": "Scroll.", "goal": "scroll down", "unclear": False, "question": "", "answers": []})
+    think(Looking(reply), "scroll down more", here="(In front: News. Also open: Inbox - Mail.)\n")
+    assert "Also open: Inbox - Mail." in seen[0] and "scroll down more" in seen[0]
+
+
+def test_a_picture_is_passed_when_the_window_can_be_seen():
+    seen = []
+
+    class Looking(Writer):
+        def write(self, messages, shape, most=500, picture=b"", think=False, **options):
+            seen.append(picture)
+            return self.reply
+
+    reply = json.dumps({"thought": "Scroll, then open the first result.", "goal": "scroll down", "unclear": False, "question": "", "answers": []})
+    think(Looking(reply), "scroll down", picture=b"png")
+    split(Looking(json.dumps({"steps": ["scroll down"]})), "scroll down", picture=b"png")
+    assert seen == [b"png", b"png"]
 
 
 def test_steps_come_back_in_order():

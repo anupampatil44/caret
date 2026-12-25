@@ -29,7 +29,7 @@ class Model:
     def __init__(self, reply=None):
         self.reply, self.seen = reply, []
 
-    def write(self, messages=None, shape=None):
+    def write(self, messages=None, shape=None, most=500, picture=b"", think=False, **options):
         if messages is None:
             return self
         assert self.reply is not None, "this must not need a model"
@@ -190,16 +190,23 @@ def test_other_requests_are_not_notes(words):
 
 
 def test_a_yes_to_which_email_becomes_a_note(opened):
-    result, asked = run("open my email in chrome", answers=["Gmail", "yes"])
-    assert result.status == "done" and [question.title for question in asked] == ["Which email do you use?", "Always open Gmail in Chrome for “email”?"]
-    assert ("Saves this note", MINE) in asked[1].facts and memory.lines() == [MINE]
+    result, asked = run("open my email in chrome", answers=["Gmail"])
+    assert result.status == "done" and [question.title for question in asked] == ["Which email do you use?"]
+    assert memory.lines() == [MINE]
     assert run("open my email")[1] == [] and opened == [("chrome.exe", "https://mail.google.com")] * 2
 
 
-def test_a_no_to_which_email_is_not_a_note():
-    run("open my email in chrome", answers=["Gmail", "no"])
+def test_a_finding_is_kept_and_a_plain_yes_is_not():
+    run("open my email in chrome", answers=["Gmail"])
+    assert memory.lines() == [MINE]
+    memory.save("")
+    task = Task("scroll down", None, None, None, None, None, None, threading.Event())
+    task.clarified = ["Yes."]
+    task._learn("")
     assert memory.lines() == []
-    assert [question.title for question in run("open my email in chrome", answers=["Gmail"])[1]] == ["Which email do you use?"]
+    task.said = ["Spotify isn't installed, so I opened it on the web."]
+    task._learn("")
+    assert memory.lines() == ["Spotify opens on the web."]
 
 
 # Safety ----------------------------------------------------------------------
@@ -231,6 +238,7 @@ def test_a_note_skips_no_approval(tmp_path, monkeypatch):
 
 def test_notes_are_never_sent_to_web_search(monkeypatch):
     sent = []
+    monkeypatch.setattr(lookup, "pages", lambda words, service, stop: (sent.append(words) or ["Zorbtool: a drawing app"], []))
     monkeypatch.setattr(lookup, "look_up", lambda words, service, stop: sent.append(words) or ["Zorbtool: a drawing app"])
     memory.save("My zorbtool is made by Secretcorp")
     model = Model({"steps": ["not sure"], "answers": ["open Paint"], "question": "What do you mean?"})

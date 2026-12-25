@@ -11,7 +11,7 @@ from pathlib import Path
 from caret.runtime import HOME
 
 SETTINGS, HISTORY = HOME / "settings.json", HOME / "history.jsonl"
-DEFAULTS = {"theme": "system", "gpu": True, "every_step": False, "web_help": "parallel", "ask_search": False, "open_keys": "alt+shift+space", "stop_keys": "alt+shift+backspace", "ready": False, "told_tray": False, "permissions": {}, "super_user": False,
+DEFAULTS = {"theme": "system", "gpu": True, "every_step": False, "web_help": "parallel", "ask_search": False, "voice_input": True, "mic_on": True, "stop_on_type": True, "speech_model": "parakeet-v2", "open_keys": "alt+shift+space", "stop_keys": "alt+shift+backspace", "ready": False, "told_tray": False, "permissions": {}, "super_user": False,
             # memory.py keeps the user's notes. These are the offers they said no to, and what the language model made of a note.
             "declined": [], "understood": {}}
 

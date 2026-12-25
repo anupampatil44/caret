@@ -218,13 +218,13 @@ def test_more_detail_looks_at_the_picture_first(paint, monkeypatch):
     class Eyes:
         eyes = "file"
 
-        def write(self, messages=None, shape=None, picture=b""):
+        def write(self, messages=None, shape=None, most=500, picture=b"", think=False, **options):
             if messages is None:
                 return self
             seen.append(picture)
             return json.dumps({"there": ["a stop light", "car"], "add": ["traffic light", "tree", "sun"]})
     task = Task("in the drawing add more detail", PAINT, Eyes(), lambda *_: None, lambda question: "no", lambda app: "allow", lambda *_: None, threading.Event())
-    assert task.run().message == "Drew a tree and a sun." and seen == [b"png"] and len(paint) == 1  # what is already there isn't added again
+    assert task.run().message.startswith("Drew a tree and a sun.") and seen[0] == b"png" and len(paint) == 1  # what is already there isn't added again
     blind = type("Blind", (), {"write": lambda self: self})()
     assert "Tell me what to add" in Task("add more details", PAINT, blind, lambda *_: None, lambda question: "no", lambda app: "allow", lambda *_: None, threading.Event()).run().message
 

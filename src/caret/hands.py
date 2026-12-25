@@ -19,9 +19,14 @@ from caret.screen import Control, Window, front_window, kernel32, user32
 
 user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = [wintypes.POINT], wintypes.HWND
 user32.GetAncestor.argtypes, user32.GetAncestor.restype = [wintypes.HWND, wintypes.UINT], wintypes.HWND
-user32.SetForegroundWindow.argtypes = user32.IsIconic.argtypes = [wintypes.HWND]
+user32.SetForegroundWindow.argtypes = user32.IsIconic.argtypes = user32.BringWindowToTop.argtypes = [wintypes.HWND]
+user32.SetFocus.argtypes, user32.SetFocus.restype = [wintypes.HWND], wintypes.HWND
+user32.AttachThreadInput.argtypes, user32.AttachThreadInput.restype = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL], wintypes.BOOL
+user32.GetWindowThreadProcessId.restype = kernel32.GetCurrentThreadId.restype = wintypes.DWORD
 user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
 
 INVOKE, TOGGLE, EXPAND, SELECT, VALUE, TEXT = 10000, 10015, 10005, 10010, 10002, 10014
 KEYS = {"enter": "{Enter}", "return": "{Enter}", "tab": "{Tab}", "escape": "{Esc}", "esc": "{Esc}", "space": "{Space}", "backspace": "{Back}", "delete": "{Delete}",
@@ -35,22 +40,23 @@ class HandsError(Exception):
 
 
 def focus(window: Window) -> None:
-    """Bring the window to the front, and make sure it really is there before anything is typed."""
+    """Bring the window to the front, give it the keyboard, and make sure it really is there before anything is typed."""
     if not window.exists:
         raise HandsError(f"{window.title} was closed.")
-    if _is_front(window):
-        return
     if user32.IsIconic(window.handle):
         user32.ShowWindow(window.handle, 9)
-    # Windows only lets the app with the latest input switch windows. Key 0xE8 means nothing to any app.
-    user32.keybd_event(0xE8, 0, 0, None)
-    user32.keybd_event(0xE8, 0, 2, None)
-    user32.SetForegroundWindow(window.handle)
-    deadline = time.monotonic() + 1.5
-    while not _is_front(window):
-        if time.monotonic() > deadline:
-            raise HandsError(f"Windows didn't let Caret switch to {window.title}. Click that window, then try again.")
-        time.sleep(0.05)
+    if not _is_front(window):
+        # Windows only lets the app with the latest input switch windows. Key 0xE8 means nothing to any app.
+        user32.keybd_event(0xE8, 0, 0, None)
+        user32.keybd_event(0xE8, 0, 2, None)
+        _activate(window.handle)
+        deadline = time.monotonic() + 1.5
+        while not _is_front(window):
+            if time.monotonic() > deadline:
+                raise HandsError(f"Windows didn't let Caret switch to {window.title}. Click that window, then try again.")
+            time.sleep(0.05)
+            _activate(window.handle)
+    _hold_keys(window)
 
 
 def click(window: Window, control: Control) -> None:
@@ -128,8 +134,24 @@ def write(window: Window, text: str, pause: float = 0.01) -> None:
 
 
 def press(window: Window, keys: str) -> None:
+    parsed = parse_keys(keys)
     focus(window)
-    auto.SendKeys(parse_keys(keys), waitTime=0.05)
+    if parsed in {"{PageUp}", "{PageDown}"}:
+        _focus_page(window)  # Page Down does nothing while the address bar or Caret still has the keys
+    auto.SendKeys(parsed, waitTime=0.05)
+
+
+def wheel(window: Window, way: str, at: tuple[int, int] | None = None) -> None:
+    """Scroll the pane under the page. Pages such as Spotify ignore Page Down."""
+    focus(window)
+    box, old = wintypes.RECT(), wintypes.POINT()
+    user32.GetWindowRect(window.handle, ctypes.byref(box))
+    user32.GetCursorPos(ctypes.byref(old))
+    _move(*(at or ((box.left + box.right) // 2, (box.top + box.bottom) // 2)))
+    for _ in range(5):
+        user32.mouse_event(0x0800, 0, 0, 120 if way == "up" else -120, None)
+        time.sleep(0.02)
+    _move(old.x, old.y)
 
 
 def uncovered(window: Window, lines: list[list[tuple[int, int]]]) -> bool:
@@ -210,3 +232,52 @@ def _current(control: Control) -> auto.Control:
 def _is_front(window: Window) -> bool:
     front = front_window()
     return front is not None and front.handle == window.handle
+
+
+def _activate(handle: int) -> None:
+    """Ask Windows to put this window in front, borrowing the current foreground thread's input rights."""
+    current, attached = kernel32.GetCurrentThreadId(), []
+    front = user32.GetForegroundWindow()
+    for other in (_thread_id(front) if front else 0, _thread_id(handle)):
+        if other and other != current and other not in attached and user32.AttachThreadInput(current, other, True):
+            attached.append(other)
+    try:
+        user32.BringWindowToTop(handle)
+        user32.SetForegroundWindow(handle)
+        user32.SetFocus(handle)
+    finally:
+        for other in attached:
+            user32.AttachThreadInput(current, other, False)
+
+
+def _thread_id(handle: int) -> int:
+    pid = wintypes.DWORD()
+    return int(user32.GetWindowThreadProcessId(handle, ctypes.byref(pid)) or 0)
+
+
+def _hold_keys(window: Window) -> None:
+    """A window can be in front while nothing inside it will take a key. Give the page the keyboard then."""
+    if not _has_keys(window):
+        _focus_page(window)
+
+
+def _has_keys(window: Window) -> bool:
+    try:
+        focused = auto.GetFocusedControl()
+        top = focused.GetTopLevelControl() if focused else None
+        return bool(top) and int(top.NativeWindowHandle or 0) == window.handle
+    except Exception:
+        return False
+
+
+def _focus_page(window: Window) -> None:
+    try:
+        root = auto.ControlFromHandle(window.handle)
+        if root:
+            page = root.DocumentControl(searchDepth=20)
+            (page if page.Exists(0, 0) else root).SetFocus()
+            if _has_keys(window):
+                return
+    except Exception:
+        pass
+    user32.SetFocus(window.handle)

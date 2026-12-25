@@ -19,7 +19,7 @@ class Reader:
         self.reply, self.steps, self.shown = reply, list(steps), []
 
     def write(self):
-        def write(_, messages, shape):
+        def write(_, messages, shape, most=500, picture=b"", think=False, **options):
             self.shown.append(messages[-1]["content"])
             return json.dumps({"found": bool(self.reply), "wrong": bool(self.reply), "problem": LINES[1] if self.reply else "", "answer": self.reply} if "answer" in shape["required"] else {"steps": self.steps})
         return type("Writer", (), {"write": write})()
@@ -89,7 +89,7 @@ def test_when_nothing_is_wrong_it_asks_what_they_wanted(desk, pc):  # noqa: F811
 
 def test_a_problem_that_is_not_on_screen_is_ignored():
     class Inventing:
-        def write(self, _, shape):
+        def write(self, _, shape, most=500, picture=b"", think=False, **options):
             return json.dumps({"wrong": True, "problem": "Your disk has failed", "answer": "Buy a new disk."})
     assert planner.answer(Inventing(), "this isn't working", "Mail", LINES) == ""
 
@@ -113,7 +113,7 @@ def test_a_message_that_names_something_is_not_vague(request_text):
 
 def test_only_a_question_about_the_window_is_always_answered():
     class Unsure:
-        def write(self, _, shape):
+        def write(self, _, shape, most=500, picture=b"", think=False, **options):
             return json.dumps({"found": False, "answer": "A guess."} if "found" in shape["required"] else {"answer": "An error."})
     for question, reply in (("what does this mean", "An error."), ("what should i do here", "An error."), ("who won the world cup", ""), ("when is my flight", ""), ("who is this from", "")):
         assert planner.answer(Unsure(), question, "Setup", LINES) == reply

@@ -8,7 +8,7 @@ import time
 import pytest
 
 from caret import __main__ as terminal
-from caret import actions, app, models, runtime, screen, store
+from caret import actions, app, listen, models, runtime, screen, store
 from caret.agent import Ask, Result
 from caret.app import APPROVED_KEY, RUN_KEY, Hotkeys
 
@@ -241,6 +241,55 @@ def dark(registry):
     return registry.get((actions._THEME, "AppsUseLightTheme")) == 0
 
 
+def test_the_mic_toggle_keeps_the_bar_quiet(task, monkeypatch):
+    store.save("voice_input", True)
+    store.save("mic_on", False)
+    task.api._settings = store.settings()
+    task.api._push(settings=task.api._settings)
+    monkeypatch.setattr(app.listen, "installed", lambda: True)
+    started = []
+    monkeypatch.setattr(app.listen, "hear", lambda stop, progress=None, **_: (started.append(1), stop.wait(10), "")[2])
+    task.api.show_bar()
+    task.bar.js("App.focusBar()")
+    task.bar.wait("document.querySelector('[data-key=bar-mic]')")
+    assert not task.bar.js("App.state.listening") and started == []
+    task.bar.click("[data-key=bar-mic]")
+    task.bar.wait("App.state.listening && document.querySelector('[data-key=bar-stop]') && !document.querySelector('[data-key=bar-mic]')")
+    assert store.settings()["mic_on"] is True
+    task.bar.click("[data-key=bar-stop]")
+    task.bar.wait("!App.state.listening && document.querySelector('[data-key=bar-mic]')")
+    assert store.settings()["mic_on"] is True
+    task.bar.click("[data-key=bar-mic]")
+    task.bar.wait("App.state.listening && document.querySelector('[data-key=bar-stop]')")
+
+
+def test_the_bar_can_take_a_spoken_request(task, monkeypatch):
+    store.save("voice_input", True)
+    task.api._settings = store.settings()
+    monkeypatch.setattr(app.listen, "installed", lambda: True)
+    monkeypatch.setattr(app.listen, "hear", lambda stop, progress=None, update=None, silence=None: (update and update("turn on dark mode"), stop.wait(2), "turn on dark mode")[2])
+    task.api.show_bar()
+    task.bar.js("App.focusBar()")
+    task.bar.wait("App.state.listening")
+    task.bar.wait("document.querySelector('.bar-voice')")
+    task.bar.wait("document.querySelector('.bar-input').value === 'turn on dark mode'")
+    task.bar.press(code=13, key="Enter")
+    task.bar.wait("App.state.current?.status === 'done'")
+    task.js("App.go('settings')")
+    task.click("[data-key=voice]")
+    assert store.settings()["voice_input"] is False
+
+
+def test_a_follow_up_stays_on_the_side_card(task, registry):
+    task.run()
+    task.bar.wait("document.querySelector('[data-key=pill-follow]')")
+    assert task.bar.js("document.querySelector('.bar')") is None
+    task.bar.js("(() => { const input = document.querySelector('[data-key=pill-follow]'); input.focus(); input.value = 'turn on light mode'; })()")
+    task.bar.press(code=13, key="Enter")
+    task.bar.wait("App.state.runs.length === 2 && App.state.current?.status === 'done'")
+    assert not dark(registry) and task.bar.js("document.querySelector('.bar')") is None
+
+
 def test_a_task_from_the_bar_then_undo_and_details(task, registry):
     task.run()
     task.bar.wait("App.state.current?.status === 'done'")
@@ -276,7 +325,7 @@ def test_ask_before_every_step(task, registry):
         task.bar.wait("App.state.current?.status === 'asking'")
         assert not dark(registry)
         task.bar.click(f"[data-key={answer}]")
-        task.bar.wait("['done', 'stopped'].includes(App.state.current.status)")
+        task.bar.wait("App.state.current === null || ['done', 'stopped'].includes(App.state.current.status)")
         assert dark(registry) == done
 
 
@@ -293,9 +342,8 @@ def test_stop(task, registry):
     task.run()
     task.bar.wait("App.state.current?.status === 'asking'")
     task.api.stop()
-    task.bar.wait("App.state.current.status === 'stopped'")
-    assert not dark(registry) and "Stopped" in task.bar.text()
-    task.bar.click("[aria-label=Close]")
+    task.bar.wait("App.state.current === null")
+    assert not dark(registry)
     until(lambda: task.api._current is None)
 
 
@@ -315,7 +363,7 @@ def test_the_stop_button(task, monkeypatch):
     app.Task.run.result = Result("stopped", "Stopped.")
     task.run()
     task.bar.click("[data-key=pill-stop]")
-    task.bar.wait("App.state.current.status === 'stopped'")
+    task.bar.wait("App.state.current === null")
 
 
 @pytest.fixture
@@ -344,6 +392,45 @@ def test_keys_meant_for_another_app_do_not_answer_a_question(question, monkeypat
     question.bar.js("(() => { const box = document.querySelector('.ask-input'); box.focus(); box.value = 'the blue one'; })()")
     question.bar.press(code=13, key="Enter")
     until(lambda: question.says == ["the blue one"])
+
+
+def test_the_question_card_offers_yes_no_and_a_steer(question):
+    question.run()
+    question.bar.wait("document.querySelector('[data-key=answer-yes]')")
+    assert "This one" in question.bar.text(".ask-answers")
+    assert question.bar.text("[data-key=answer-yes]") == "Yes" and question.bar.text("[data-key=answer-no]") == "No"
+    question.bar.click("[data-key=answer-yes]")
+    until(lambda: question.says == ["yes"])
+
+
+def test_the_question_card_listens_with_one_mic_and_keeps_an_unclear_answer(question, monkeypatch):
+    monkeypatch.setattr(app.listen, "installed", lambda: True)
+
+    def hear(stop, progress=None, update=None, silence=None):
+        update and update("New Zealand have come, yes.")
+        stop.wait(2)
+        silence and silence.set()
+        return "New Zealand have come, yes."
+
+    monkeypatch.setattr(app.listen, "hear", hear)
+    question.run()
+    question.bar.wait("document.querySelector('.ask-input')")
+    store.save("voice_input", True)
+    store.save("mic_on", True)
+    question.api._settings = store.settings()
+    question.api._push(settings=question.api._settings)
+    question.api.start_listen()
+    question.bar.wait("document.querySelector('[data-key=ask-stop]') && document.querySelector('.bar-voice') && !document.querySelector('[data-key=ask-mic]')")
+    question.bar.wait("document.querySelector('.ask-input').value === 'New Zealand have come, yes.'")
+    assert question.says == []
+    question.api.stop()
+
+
+def test_the_working_card_shows_the_live_thought(task):
+    task.api._current = {"id": "1", "task": "scroll down more", "status": "working", "started": 0, "steps": [], "message": "", "ask": None, "undo": False, "thought": "Keep scrolling the page.", "doing": "Interpreting…"}
+    task.api._push(current=task.api._current)
+    task.bar.wait("document.querySelector('.pill-thought.is-live')")
+    assert "Interpreting" in task.bar.text(".pill-title") and "Keep scrolling the page." in task.bar.text(".pill-thought")
 
 
 def test_the_card_says_how_to_type_when_it_has_no_keyboard(question):
@@ -438,11 +525,10 @@ def test_search_and_filters(activity):
 
 
 def test_export_and_delete_history(activity, open_page, tmp_path):
-    activity.click(".page-head .btn")
+    activity.click("[data-key=export]")
     activity.wait("document.querySelector('.notice')")
     assert activity.text(".notice strong") == "Saved caret-history.json in Downloads."
     assert len(json.loads((tmp_path / "caret-history.json").read_text(encoding="utf-8"))["runs"]) == 3
-    activity.js("App.go('settings')")
     focused = "document.activeElement.dataset.key"
     activity.click("[data-key=delete]")
     assert activity.js(focused) == "delete-cancel" and len(store.history()) == 3
@@ -531,6 +617,22 @@ def test_look_up_download_use_and_remove_a_model(shop, open_page):
     again.click(".row-buttons .btn-danger")
     until(lambda: not shop.source.path.exists())
     assert models.chosen("write") == models.PLANNER
+
+
+def test_the_models_page_can_switch_speech_models(open_page):
+    store.save("ready", True)
+    listen.SMALLER.folder.mkdir(parents=True)
+    for name in listen.SMALLER.files:
+        (listen.SMALLER.folder / name).write_text("x")
+    page = open_page()
+    page.js("App.go('models')")
+    page.wait("document.body.innerText.includes('Parakeet CTC 110M')")
+    assert "in memory" in page.text().lower()
+    page.click("[data-key=use-speech-parakeet-110m]")
+    page.wait("App.state.speeches.find((model) => model.id === 'parakeet-110m').used && !App.state.job")
+    assert store.settings()["speech_model"] == "parakeet-110m"
+    page.js("App.go('settings')")
+    assert "in memory" in page.text().lower()
 
 
 def test_a_model_that_does_badly_is_used_only_when_asked(shop):

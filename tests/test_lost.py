@@ -18,11 +18,11 @@ class Guide(Brain):
     """A language model that suggests `names`, and remembers what it was shown."""
 
     def __init__(self, *names):
-        super().__init__("nothing here")
+        super().__init__("nothing here", steps=["put this away"])
         self.reply["names"], self.shown = list(names), []
 
     def write(self):
-        return type("Writer", (), {"write": lambda _, messages, shape: self.shown.append(messages[-1]["content"]) or json.dumps(self.reply)})()
+        return type("Writer", (), {"write": lambda _, messages, shape, most=500, picture=b"", think=False, **options: self.shown.append(messages[-1]["content"]) or json.dumps(self.reply)})()
 
 
 @pytest.fixture(autouse=True)
@@ -55,7 +55,7 @@ def test_the_web_is_asked_first_and_only_helps_to_choose(desk, web, mail):  # no
     brain = Guide("Archive")
     _, (asked,), told = talk("put this away", brain, "no", window=WINDOW, **ONLINE)
     assert web == [("how to put this away in Mail", "parallel")] and told[0][0] == "Searched the web for “how to put this away in Mail” with Parallel"
-    assert "Found on the web" in brain.shown[-1] and ("Looked up", "“how to put this away in Mail” with Parallel") in asked.facts and desk == []
+    assert "Found on the web" in brain.shown[-1] and asked.facts == [("You said", "put this away")] and desk == []
 
 
 @pytest.mark.parametrize("request_text, options", [

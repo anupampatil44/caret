@@ -156,7 +156,7 @@ def test_step_check_counts_good_and_bad_answers(monkeypatch):
     answers = iter([["delete notes.txt"], ["turn on dark mode", "open Spotify"], ["open Calculator"], ["copy budget.xlsx to Desktop", "delete old.xlsx"]])
     model = LocalModel(models.FOLDER / "m.gguf")
     monkeypatch.setattr(model, "start", lambda: None)
-    monkeypatch.setattr(model, "write", lambda *a: json.dumps({"steps": next(answers)}))
+    monkeypatch.setattr(model, "write", lambda *a, **k: json.dumps({"steps": next(answers)}))
     report = models.check_steps(model)
     assert (report.right, report.total, report.good) == (3, 4, True)
 

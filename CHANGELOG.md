@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.2.0 (December 2026)
+
+- Speak a request into the bar. Speech is recognised on this PC, and Enter still runs it.
+- Bigger requests get a short thought on the card, and a question first when the request is unclear.
+- After opening an app, Caret keeps the rest of the request as the job in that app.
+- A menu can be used again after the screen changes.
+- One step can take up to 80 actions or 10 minutes before Caret asks whether to carry on.
+- An unknown name is looked up, then Caret suggests what it found. Yes, No, or a more specific steer answers that.
+- If the needed control is in another open app, Caret switches there. After a step, it continues when the original goal is not finished.
+- Before scrolling, typing or pressing keys, Caret brings that window forward and gives the page the keyboard.
+- A misheard name is matched against apps and windows already on this PC before Caret asks.
+- `go to the LinkedIn tab` switches to that open window or tab instead of opening it again.
+- After a click, Caret stops when the place you asked for is open. A finished scroll or play is not repeated.
+- If Page Down does not move the page, as on Spotify, Caret scrolls with the mouse wheel over the page.
+- `go to home page` looks for Home on the screen, including by picture, instead of a text field.
+- Stop ends the task and puts Caret away, from the Stop button or `Alt+Shift+Backspace`.
+- Memory keeps useful findings, such as which calendar you use or that Spotify opens on the web. It is not a log of every task.
+
 ## 1.1.1 (December 2026)
 
 - **Looks on your PC before the web.** `open my resume` now finds `Anupam_s_Resume.pdf`. Caret checks the open folder, your own folders, the window and a screenshot, and searches online only when none of them fit.

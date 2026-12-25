@@ -50,7 +50,7 @@ Under **Permissions**, search for any installed app and choose:
 - Apps you set to **Never** stay blocked, and so does everything under [What Caret won't do](#what-caret-wont-do).
 - Stop works, and web help that is off stays off.
 - Caret still asks what you meant when it can't tell, what to do when it's stuck, and whether to remember a preference.
-- Caret still checks with you when one step takes more than 12 actions or 2 minutes. That's a limit, not a permission.
+- Caret still checks with you when one step takes more than 80 actions or 10 minutes. That's a limit, not a permission.
 - **Activity** adds "Done without asking" to each step that would have asked.
 
 **Turning it off** works at once, even during a task. A red **Super user** label shows in the bar and on the task card while it's on, and the main window shows a notice.
@@ -77,6 +77,7 @@ Caret has no telemetry, no account and no server of its own. Your screen, your f
 | When | What is sent | Where |
 | --- | --- | --- |
 | First run | A download request | GitHub and Hugging Face |
+| You use the mic, the first time | A download request for the speech model | GitHub |
 | You look up or download another model | The model's name | Hugging Face |
 | You add a Hugging Face token, or use a model with terms to accept | Your token, and the model's name | Hugging Face |
 | You name something Caret doesn't know and can't find on your PC | That name, without asking first. Never one with your Windows user name in it, or one you said is a file or folder | Parallel, or Google if you chose it. Nothing if web help is off |
@@ -146,15 +147,18 @@ Everything except a [Hugging Face token](#your-hugging-face-token) is in `%LOCAL
 | Item | What's in it |
 | --- | --- |
 | `settings.json` | Settings, app permissions, how Caret read your notes, and offers you said no to |
-| `memory.txt` | Your notes, as plain text |
+| `memory.txt` | Notes you wrote, and useful findings Caret kept for next time, as plain text |
 | `history.jsonl` | Each request as you typed it, its steps, result and time, and the graphics card or processor used |
 | `models.json` | Which models you chose |
 | `models\`, `runtime\` | The AI models and the program that runs them |
+| `speech\` | The speech model. Recordings are not kept here |
 | `caret.log` | Errors since Caret last started |
 
 These are ordinary files and aren't encrypted, so anyone who can use your Windows account can read them. **History keeps your full request**, including any text you asked Caret to type.
 
 What Caret read from your screen is different: the text is kept in memory for the last 50 tasks and is gone when Caret closes. Answers to your questions can repeat private text, so they're shown on the card and never saved. History only says that Caret answered.
+
+**Recordings** from the mic stay in memory only while Caret turns speech into words. They are never written to disk, history, or the speech folder.
 
 **Screenshots** are never saved, not even in memory after the model has looked. Caret takes one only of the window you're working in, only during a task, and only in an app you've allowed. Windows on top of it don't show up in the picture. A password shown as dots stays dots, but one you've made visible would be in the picture, like anything else on screen.
 

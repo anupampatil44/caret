@@ -126,14 +126,19 @@ class LocalModel:
             return self.ask(state, question[0], question[1:])[0]
         return float(self._decide(state, {"type": "noul", "instructions": question[0], "criteria": {"true": question[1], "false": question[2]}})["noul"])
 
-    def write(self, messages: list[dict], shape: dict, most: int = 500, picture: bytes = b"") -> str:
-        """JSON text in the given shape, from a model that can write. It can look at a PNG `picture` if it has `eyes`."""
+    def write(self, messages: list[dict], shape: dict, most: int = 500, picture: bytes = b"", think: bool = False, stream=None) -> str:
+        """JSON text in the given shape, from a model that can write. It can look at a PNG `picture` if it has `eyes`.
+
+        `stream`, if given, is called with the reasoning so far while the model is still thinking.
+        """
         safe = [{**message, "content": _plain(message["content"])} for message in messages]
         if picture:
             safe[-1]["content"] = [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(picture).decode()}}, {"type": "text", "text": safe[-1]["content"]}]
-        reply = self._post("/v1/chat/completions", {
-            "messages": safe, "max_tokens": most, "temperature": 0.0, "chat_template_kwargs": {"enable_thinking": False},
-            "response_format": {"type": "json_schema", "json_schema": {"name": "reply", "strict": True, "schema": shape}}})
+        body = {"messages": safe, "max_tokens": most + (400 if think else 0), "temperature": 0.0, "chat_template_kwargs": {"enable_thinking": think},
+                "response_format": {"type": "json_schema", "json_schema": {"name": "reply", "strict": True, "schema": shape}}}
+        if stream:
+            return self._stream("/v1/chat/completions", {**body, "stream": True}, stream)
+        reply = self._post("/v1/chat/completions", body)
         try:
             return str(reply["choices"][0]["message"]["content"])
         except (KeyError, IndexError, TypeError) as error:
@@ -265,6 +270,40 @@ class LocalModel:
             if self._process is not None and self._process.poll() is not None and self._leave_gpu():
                 return self._send(path, body)
             raise ModelError("The model didn't answer.") from error
+
+    def _stream(self, path: str, body: dict, show) -> str:
+        """The finished JSON text. Reasoning tokens are shown as they arrive, and are not kept."""
+        started, thought, content = time.monotonic(), "", ""
+        self.start()
+        request = urllib.request.Request(self._url + path, json.dumps(body).encode(),
+                                         {"Content-Type": "application/json", "Authorization": f"Bearer {self._key}"})
+        try:
+            with urllib.request.urlopen(request, timeout=120) as reply:
+                for raw in reply:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        delta = json.loads(data)["choices"][0].get("delta") or {}
+                    except (ValueError, KeyError, IndexError, TypeError):
+                        continue
+                    piece = delta.get("reasoning_content") or delta.get("reasoning") or ""
+                    if piece:
+                        thought += piece
+                        show(thought)
+                    content += delta.get("content") or ""
+        except (OSError, ValueError) as error:
+            if self._process is not None and self._process.poll() is not None and self._leave_gpu():
+                return self._stream(path, body, show)
+            raise ModelError("The model didn't answer.") from error
+        finally:
+            LocalModel.thinking += time.monotonic() - started
+        if not content:
+            raise ModelError("The model gave an answer Caret can't use.")
+        return content
 
 
 def _plain(text: str) -> str:
